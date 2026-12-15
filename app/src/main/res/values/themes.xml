@@ -1,0 +1,7 @@
+<resources>
+    <style name="Theme.BiliSpeed" parent="android:Theme.Material.NoActionBar">
+        <item name="android:statusBarColor">#FF121318</item>
+        <item name="android:navigationBarColor">#FF121318</item>
+        <item name="android:windowBackground">#FF121318</item>
+    </style>
+</resources>

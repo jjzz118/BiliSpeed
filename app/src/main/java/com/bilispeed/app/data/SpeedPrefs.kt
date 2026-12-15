@@ -1,0 +1,75 @@
+package com.bilispeed.app.data
+
+import android.content.Context
+import android.content.SharedPreferences
+
+class SpeedPrefs(context: Context) {
+    private val prefs: SharedPreferences =
+        context.getSharedPreferences("bilispeed_prefs", Context.MODE_PRIVATE)
+
+    var targetSpeed: Float
+        get() = prefs.getFloat(KEY_TARGET_SPEED, DEFAULT_SPEED).coerceIn(MIN_SPEED, MAX_SPEED)
+        set(value) = prefs.edit().putFloat(KEY_TARGET_SPEED, value.coerceIn(MIN_SPEED, MAX_SPEED)).apply()
+
+    var boostSpeed: Float
+        get() = prefs.getFloat(KEY_BOOST_SPEED, DEFAULT_BOOST_SPEED).coerceIn(MIN_SPEED, MAX_SPEED)
+        set(value) = prefs.edit().putFloat(KEY_BOOST_SPEED, value.coerceIn(MIN_SPEED, MAX_SPEED)).apply()
+
+    var lockSpeed: Boolean
+        get() = prefs.getBoolean(KEY_LOCK_SPEED, true)
+        set(value) = prefs.edit().putBoolean(KEY_LOCK_SPEED, value).apply()
+
+    var desktopMode: Boolean
+        get() = prefs.getBoolean(KEY_DESKTOP_MODE, false)
+        set(value) = prefs.edit().putBoolean(KEY_DESKTOP_MODE, value).apply()
+
+    var blockAppPrompts: Boolean
+        get() = prefs.getBoolean(KEY_BLOCK_APP_PROMPTS, true)
+        set(value) = prefs.edit().putBoolean(KEY_BLOCK_APP_PROMPTS, value).apply()
+
+    var preservePitch: Boolean
+        get() = prefs.getBoolean(KEY_PRESERVE_PITCH, true)
+        set(value) = prefs.edit().putBoolean(KEY_PRESERVE_PITCH, value).apply()
+
+    var keepScreenOn: Boolean
+        get() = prefs.getBoolean(KEY_KEEP_SCREEN_ON, true)
+        set(value) = prefs.edit().putBoolean(KEY_KEEP_SCREEN_ON, value).apply()
+
+    var autoDetectClipboard: Boolean
+        get() = prefs.getBoolean(KEY_AUTO_CLIPBOARD, true)
+        set(value) = prefs.edit().putBoolean(KEY_AUTO_CLIPBOARD, value).apply()
+
+    var updateSource: String
+        get() = prefs.getString(KEY_UPDATE_SOURCE, DEFAULT_UPDATE_SOURCE) ?: DEFAULT_UPDATE_SOURCE
+        set(value) = prefs.edit().putString(KEY_UPDATE_SOURCE, value.trim()).apply()
+
+    var downloadProxyPrefix: String
+        get() = prefs.getString(KEY_DOWNLOAD_PROXY, "").orEmpty()
+        set(value) = prefs.edit().putString(KEY_DOWNLOAD_PROXY, value.trim()).apply()
+
+    var autoCheckUpdate: Boolean
+        get() = prefs.getBoolean(KEY_AUTO_CHECK_UPDATE, true)
+        set(value) = prefs.edit().putBoolean(KEY_AUTO_CHECK_UPDATE, value).apply()
+
+    companion object {
+        const val MIN_SPEED = 0.25f
+        const val MAX_SPEED = 8.0f
+        const val DEFAULT_SPEED = 2.5f
+        const val DEFAULT_BOOST_SPEED = 4.0f
+        const val DEFAULT_UPDATE_SOURCE = "jjzz118/BiliSpeed"
+
+        val PRESET_SPEEDS = listOf(1.0f, 1.5f, 2.0f, 2.5f, 3.0f, 3.5f, 4.0f, 5.0f)
+
+        private const val KEY_TARGET_SPEED = "target_speed"
+        private const val KEY_BOOST_SPEED = "boost_speed"
+        private const val KEY_LOCK_SPEED = "lock_speed"
+        private const val KEY_DESKTOP_MODE = "desktop_mode"
+        private const val KEY_BLOCK_APP_PROMPTS = "block_app_prompts"
+        private const val KEY_PRESERVE_PITCH = "preserve_pitch"
+        private const val KEY_KEEP_SCREEN_ON = "keep_screen_on"
+        private const val KEY_AUTO_CLIPBOARD = "auto_clipboard"
+        private const val KEY_UPDATE_SOURCE = "update_source"
+        private const val KEY_DOWNLOAD_PROXY = "download_proxy"
+        private const val KEY_AUTO_CHECK_UPDATE = "auto_check_update"
+    }
+}

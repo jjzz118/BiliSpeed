@@ -1,0 +1,633 @@
+package com.bilispeed.app
+
+import android.annotation.SuppressLint
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ActivityInfo
+import android.os.Bundle
+import android.view.View
+import android.view.WindowManager
+import android.webkit.CookieManager
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.lifecycleScope
+import com.bilispeed.app.data.SpeedPrefs
+import com.bilispeed.app.ui.BiliSpeedScreen
+import com.bilispeed.app.ui.PlayerUiState
+import com.bilispeed.app.ui.UpdateUiState
+import com.bilispeed.app.ui.theme.BiliSpeedTheme
+import com.bilispeed.app.update.AppUpdater
+import com.bilispeed.app.update.ReleaseInfo
+import com.bilispeed.app.update.UpdateCheckResult
+import com.bilispeed.app.util.BiliUrlParser
+import com.bilispeed.app.web.BiliWebBridge
+import com.bilispeed.app.web.SpeedScriptInjector
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import java.io.File
+
+class MainActivity : ComponentActivity() {
+
+    private lateinit var prefs: SpeedPrefs
+    private lateinit var webView: WebView
+
+    private var customViewCallback: WebChromeClient.CustomViewCallback? = null
+    private var lastHandledClipboardUrl: String? = null
+    private var updateDownloadJob: Job? = null
+    private var pendingInstallApk: File? = null
+    private var pendingInstallRelease: ReleaseInfo? = null
+    private var awaitingInstallPermission = false
+
+    private var uiState by mutableStateOf(PlayerUiState())
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+
+        prefs = SpeedPrefs(this)
+        uiState = PlayerUiState(
+            targetSpeed = prefs.targetSpeed,
+            boostSpeed = prefs.boostSpeed,
+            lockSpeed = prefs.lockSpeed,
+            desktopMode = prefs.desktopMode,
+            blockAppPrompts = prefs.blockAppPrompts,
+            preservePitch = prefs.preservePitch,
+            keepScreenOn = prefs.keepScreenOn,
+            autoDetectClipboard = prefs.autoDetectClipboard,
+            updateSource = prefs.updateSource,
+            downloadProxyPrefix = prefs.downloadProxyPrefix,
+            autoCheckUpdate = prefs.autoCheckUpdate
+        )
+
+        applyKeepScreenOn(uiState.keepScreenOn)
+        webView = createConfiguredWebView()
+
+        onBackPressedDispatcher.addCallback(
+            this,
+            object : OnBackPressedCallback(true) {
+                override fun handleOnBackPressed() {
+                    when {
+                        uiState.isFullscreen -> exitFullscreen()
+                        webView.canGoBack() -> webView.goBack()
+                        else -> {
+                            isEnabled = false
+                            onBackPressedDispatcher.onBackPressed()
+                        }
+                    }
+                }
+            }
+        )
+
+        val initialUrl = extractUrlFromIntent(intent) ?: BiliUrlParser.homeUrl(uiState.desktopMode)
+        loadUrl(initialUrl)
+
+        if (uiState.autoCheckUpdate && uiState.updateSource.isNotBlank()) {
+            checkForAppUpdate(silent = true)
+        }
+
+        setContent {
+            BiliSpeedTheme {
+                BiliSpeedScreen(
+                    uiState = uiState,
+                    webView = webView,
+                    onNavigateBack = {
+                        if (webView.canGoBack()) webView.goBack()
+                    },
+                    onNavigateHome = {
+                        loadUrl(BiliUrlParser.homeUrl(uiState.desktopMode))
+                    },
+                    onReload = {
+                        webView.reload()
+                    },
+                    onLoadInput = { input ->
+                        val url = BiliUrlParser.parseUserInput(input, uiState.desktopMode)
+                        loadUrl(url)
+                    },
+                    onReadClipboardText = { readClipboardText() },
+                    onSelectSpeed = { speed -> updateTargetSpeed(speed) },
+                    onBoostActiveChange = { active -> setBoostActive(active) },
+                    onBoostSpeedChange = { speed -> updateBoostSpeed(speed) },
+                    onSeekDelta = { delta ->
+                        webView.evaluateJavascript(SpeedScriptInjector.buildSeekScript(delta), null)
+                    },
+                    onToggleDesktopMode = { toggleDesktopMode() },
+                    onToggleLockSpeed = { enabled ->
+                        prefs.lockSpeed = enabled
+                        uiState = uiState.copy(lockSpeed = enabled)
+                        pushSpeedConfigToPage()
+                    },
+                    onToggleBlockAppPrompts = { enabled ->
+                        prefs.blockAppPrompts = enabled
+                        uiState = uiState.copy(blockAppPrompts = enabled)
+                        pushSpeedConfigToPage()
+                    },
+                    onTogglePreservePitch = { enabled ->
+                        prefs.preservePitch = enabled
+                        uiState = uiState.copy(preservePitch = enabled)
+                        pushSpeedConfigToPage()
+                    },
+                    onToggleKeepScreenOn = { enabled ->
+                        prefs.keepScreenOn = enabled
+                        uiState = uiState.copy(keepScreenOn = enabled)
+                        applyKeepScreenOn(enabled)
+                    },
+                    onToggleAutoClipboard = { enabled ->
+                        prefs.autoDetectClipboard = enabled
+                        uiState = uiState.copy(
+                            autoDetectClipboard = enabled,
+                            clipboardHintUrl = if (enabled) uiState.clipboardHintUrl else null
+                        )
+                    },
+                    onAcceptClipboardUrl = {
+                        val url = uiState.clipboardHintUrl
+                        uiState = uiState.copy(clipboardHintUrl = null)
+                        if (!url.isNullOrBlank()) {
+                            lastHandledClipboardUrl = url
+                            loadUrl(url)
+                        }
+                    },
+                    onDismissClipboardUrl = {
+                        lastHandledClipboardUrl = uiState.clipboardHintUrl
+                        uiState = uiState.copy(clipboardHintUrl = null)
+                    },
+                    onUpdateSourceChange = { value ->
+                        prefs.updateSource = value
+                        uiState = uiState.copy(updateSource = value)
+                    },
+                    onDownloadProxyChange = { value ->
+                        prefs.downloadProxyPrefix = value
+                        uiState = uiState.copy(downloadProxyPrefix = value)
+                    },
+                    onToggleAutoCheckUpdate = { enabled ->
+                        prefs.autoCheckUpdate = enabled
+                        uiState = uiState.copy(autoCheckUpdate = enabled)
+                    },
+                    onCheckUpdateNow = {
+                        checkForAppUpdate(silent = false)
+                    },
+                    onStartDownloadUpdate = { release ->
+                        startUpdateDownload(release)
+                    },
+                    onCancelDownloadUpdate = {
+                        cancelUpdateDownload()
+                    },
+                    onInstallDownloadedApk = {
+                        triggerPendingApkInstall()
+                    },
+                    onOpenInstallPermissionSettings = {
+                        awaitingInstallPermission = true
+                        startActivity(AppUpdater.createUnknownSourcesSettingsIntent(this))
+                    },
+                    onDismissUpdateDialog = {
+                        uiState = uiState.copy(showUpdateDialog = false)
+                    }
+                )
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val url = extractUrlFromIntent(intent)
+        if (!url.isNullOrBlank()) {
+            if (uiState.isFullscreen) exitFullscreen()
+            loadUrl(url)
+        }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) {
+            if (uiState.isFullscreen) {
+                hideSystemBars()
+            }
+            if (uiState.autoDetectClipboard) {
+                checkClipboardForBilibiliLink()
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        webView.onResume()
+        if (awaitingInstallPermission) {
+            awaitingInstallPermission = false
+            val apk = pendingInstallApk
+            val release = pendingInstallRelease
+            if (apk != null && apk.exists() && release != null) {
+                val canInstall = AppUpdater.canRequestPackageInstalls(this)
+                uiState = uiState.copy(
+                    updateState = UpdateUiState.ReadyToInstall(
+                        release = release,
+                        apkFile = apk,
+                        needsInstallPermission = !canInstall
+                    ),
+                    showUpdateDialog = true
+                )
+                if (canInstall) {
+                    AppUpdater.installApk(this, apk)
+                }
+            }
+        }
+    }
+
+    override fun onPause() {
+        super.onPause()
+        CookieManager.getInstance().flush()
+        webView.onPause()
+    }
+
+    override fun onDestroy() {
+        updateDownloadJob?.cancel()
+        if (uiState.isFullscreen) {
+            customViewCallback?.onCustomViewHidden()
+            customViewCallback = null
+        }
+        webView.stopLoading()
+        webView.removeJavascriptInterface("BiliSpeedBridge")
+        webView.destroy()
+        super.onDestroy()
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun createConfiguredWebView(): WebView {
+        return WebView(this).apply {
+            val webViewInstance = this
+            settings.apply {
+                javaScriptEnabled = true
+                domStorageEnabled = true
+                databaseEnabled = true
+                mediaPlaybackRequiresUserGesture = false
+                useWideViewPort = true
+                loadWithOverviewMode = true
+                builtInZoomControls = true
+                displayZoomControls = false
+                allowContentAccess = true
+                mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                userAgentString = if (uiState.desktopMode) {
+                    SpeedScriptInjector.DESKTOP_USER_AGENT
+                } else {
+                    SpeedScriptInjector.MOBILE_USER_AGENT
+                }
+            }
+
+            CookieManager.getInstance().apply {
+                setAcceptCookie(true)
+                setAcceptThirdPartyCookies(webViewInstance, true)
+            }
+
+            addJavascriptInterface(
+                BiliWebBridge { state ->
+                    runOnUiThread {
+                        uiState = uiState.copy(mediaState = state)
+                    }
+                },
+                "BiliSpeedBridge"
+            )
+
+            webViewClient = object : WebViewClient() {
+                override fun shouldOverrideUrlLoading(
+                    view: WebView?,
+                    request: WebResourceRequest?
+                ): Boolean {
+                    val url = request?.url?.toString() ?: return false
+                    // Block bilibili://, intent://, market:// etc. so we stay in BiliSpeed
+                    return BiliUrlParser.isExternalAppScheme(url)
+                }
+
+                override fun onPageFinished(view: WebView?, url: String?) {
+                    super.onPageFinished(view, url)
+                    uiState = uiState.copy(
+                        currentUrl = url.orEmpty(),
+                        canGoBack = view?.canGoBack() == true
+                    )
+                    injectSpeedScript(view)
+                }
+
+                override fun doUpdateVisitedHistory(
+                    view: WebView?,
+                    url: String?,
+                    isReload: Boolean
+                ) {
+                    super.doUpdateVisitedHistory(view, url, isReload)
+                    uiState = uiState.copy(
+                        currentUrl = url.orEmpty(),
+                        canGoBack = view?.canGoBack() == true
+                    )
+                    injectSpeedScript(view)
+                }
+            }
+
+            webChromeClient = object : WebChromeClient() {
+                override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                    uiState = uiState.copy(loadProgress = newProgress)
+                }
+
+                override fun onReceivedTitle(view: WebView?, title: String?) {
+                    if (!title.isNullOrBlank()) {
+                        uiState = uiState.copy(pageTitle = title)
+                    }
+                }
+
+                override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
+                    if (view == null) return
+                    if (uiState.isFullscreen) {
+                        callback?.onCustomViewHidden()
+                        return
+                    }
+                    customViewCallback = callback
+                    uiState = uiState.copy(
+                        isFullscreen = true,
+                        fullscreenView = view
+                    )
+                    requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                    hideSystemBars()
+                }
+
+                override fun onHideCustomView() {
+                    exitFullscreen()
+                }
+            }
+        }
+    }
+
+    private fun exitFullscreen() {
+        val cb = customViewCallback
+        customViewCallback = null
+        uiState = uiState.copy(
+            isFullscreen = false,
+            fullscreenView = null
+        )
+        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        showSystemBars()
+        cb?.onCustomViewHidden()
+    }
+
+    private fun hideSystemBars() {
+        val controller = WindowCompat.getInsetsController(window, window.decorView)
+        controller.systemBarsBehavior =
+            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        controller.hide(WindowInsetsCompat.Type.systemBars())
+    }
+
+    private fun showSystemBars() {
+        val controller = WindowCompat.getInsetsController(window, window.decorView)
+        controller.show(WindowInsetsCompat.Type.systemBars())
+    }
+
+    private fun applyKeepScreenOn(enabled: Boolean) {
+        if (enabled) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
+
+    private fun loadUrl(url: String) {
+        uiState = uiState.copy(currentUrl = url)
+        webView.loadUrl(url)
+    }
+
+    private fun updateTargetSpeed(speed: Float) {
+        val clamped = speed.coerceIn(SpeedPrefs.MIN_SPEED, SpeedPrefs.MAX_SPEED)
+        prefs.targetSpeed = clamped
+        uiState = uiState.copy(targetSpeed = clamped)
+        pushSpeedConfigToPage()
+    }
+
+    private fun updateBoostSpeed(speed: Float) {
+        val clamped = speed.coerceIn(SpeedPrefs.MIN_SPEED, SpeedPrefs.MAX_SPEED)
+        prefs.boostSpeed = clamped
+        uiState = uiState.copy(boostSpeed = clamped)
+        if (uiState.isBoosting) {
+            pushSpeedConfigToPage()
+        }
+    }
+
+    private fun setBoostActive(active: Boolean) {
+        if (uiState.isBoosting == active) return
+        uiState = uiState.copy(isBoosting = active)
+        pushSpeedConfigToPage()
+    }
+
+    private fun toggleDesktopMode() {
+        val nextDesktop = !uiState.desktopMode
+        prefs.desktopMode = nextDesktop
+        uiState = uiState.copy(desktopMode = nextDesktop)
+
+        webView.settings.userAgentString = if (nextDesktop) {
+            SpeedScriptInjector.DESKTOP_USER_AGENT
+        } else {
+            SpeedScriptInjector.MOBILE_USER_AGENT
+        }
+
+        val current = webView.url ?: uiState.currentUrl
+        val targetUrl = BiliUrlParser.convertUrlForMode(current, nextDesktop)
+        loadUrl(targetUrl)
+    }
+
+    private fun effectiveSpeed(): Float =
+        if (uiState.isBoosting) uiState.boostSpeed else uiState.targetSpeed
+
+    private fun injectSpeedScript(view: WebView?) {
+        view?.evaluateJavascript(
+            SpeedScriptInjector.buildInitAndApplyScript(
+                speed = effectiveSpeed(),
+                lockSpeed = uiState.lockSpeed,
+                preservePitch = uiState.preservePitch,
+                blockAppPrompts = uiState.blockAppPrompts
+            ),
+            null
+        )
+    }
+
+    private fun pushSpeedConfigToPage() {
+        webView.evaluateJavascript(
+            SpeedScriptInjector.buildUpdateConfigScript(
+                speed = effectiveSpeed(),
+                lockSpeed = uiState.lockSpeed,
+                preservePitch = uiState.preservePitch,
+                blockAppPrompts = uiState.blockAppPrompts
+            ),
+            null
+        )
+    }
+
+    private fun extractUrlFromIntent(intent: Intent?): String? {
+        if (intent == null) return null
+        return when (intent.action) {
+            Intent.ACTION_SEND -> {
+                val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)
+                BiliUrlParser.extractBilibiliUrl(sharedText, uiState.desktopMode)
+            }
+            Intent.ACTION_VIEW -> {
+                val data = intent.dataString
+                BiliUrlParser.extractBilibiliUrl(data, uiState.desktopMode) ?: data
+            }
+            else -> null
+        }
+    }
+
+    private fun readClipboardText(): String? {
+        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return null
+        val clip = cm.primaryClip ?: return null
+        if (clip.itemCount == 0) return null
+        return clip.getItemAt(0).coerceToText(this)?.toString()
+    }
+
+    private fun checkClipboardForBilibiliLink() {
+        val raw = readClipboardText() ?: return
+        val extracted = BiliUrlParser.extractBilibiliUrl(raw, uiState.desktopMode) ?: return
+        if (extracted != lastHandledClipboardUrl && extracted != uiState.currentUrl) {
+            uiState = uiState.copy(clipboardHintUrl = extracted)
+        }
+    }
+
+    private fun checkForAppUpdate(silent: Boolean) {
+        val source = uiState.updateSource.trim()
+        if (source.isEmpty()) {
+            if (!silent) {
+                uiState = uiState.copy(
+                    updateState = UpdateUiState.Error("请先在上方填写更新源（如 GitHub 仓库 user/BiliSpeed 或 version.json 链接）")
+                )
+            }
+            return
+        }
+
+        if (!silent) {
+            uiState = uiState.copy(updateState = UpdateUiState.Checking)
+        }
+
+        lifecycleScope.launch {
+            when (
+                val result = AppUpdater.checkForUpdate(
+                    source = source,
+                    proxyPrefix = uiState.downloadProxyPrefix,
+                    currentVersionName = BuildConfig.VERSION_NAME,
+                    currentVersionCode = BuildConfig.VERSION_CODE
+                )
+            ) {
+                is UpdateCheckResult.UpdateAvailable -> {
+                    uiState = uiState.copy(
+                        updateState = UpdateUiState.Available(result.release),
+                        showUpdateDialog = true
+                    )
+                }
+                is UpdateCheckResult.UpToDate -> {
+                    if (!silent) {
+                        uiState = uiState.copy(
+                            updateState = UpdateUiState.UpToDate(result.latestVersion)
+                        )
+                    }
+                }
+                UpdateCheckResult.NotConfigured -> {
+                    if (!silent) {
+                        uiState = uiState.copy(
+                            updateState = UpdateUiState.Error("更新源格式不正确，请填写 owner/repo 或完整的 http(s) 链接")
+                        )
+                    }
+                }
+                is UpdateCheckResult.Error -> {
+                    if (!silent) {
+                        uiState = uiState.copy(
+                            updateState = UpdateUiState.Error(result.message)
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private fun startUpdateDownload(release: ReleaseInfo) {
+        updateDownloadJob?.cancel()
+        uiState = uiState.copy(
+            updateState = UpdateUiState.Downloading(release, 0L, -1L),
+            showUpdateDialog = true
+        )
+
+        updateDownloadJob = lifecycleScope.launch {
+            try {
+                val apkFile = AppUpdater.downloadApk(
+                    context = this@MainActivity,
+                    release = release,
+                    onProgress = { downloaded, total ->
+                        runOnUiThread {
+                            uiState = uiState.copy(
+                                updateState = UpdateUiState.Downloading(
+                                    release = release,
+                                    downloadedBytes = downloaded,
+                                    totalBytes = total
+                                )
+                            )
+                        }
+                    }
+                )
+                pendingInstallApk = apkFile
+                pendingInstallRelease = release
+                val canInstall = AppUpdater.canRequestPackageInstalls(this@MainActivity)
+                uiState = uiState.copy(
+                    updateState = UpdateUiState.ReadyToInstall(
+                        release = release,
+                        apkFile = apkFile,
+                        needsInstallPermission = !canInstall
+                    ),
+                    showUpdateDialog = true
+                )
+                if (canInstall) {
+                    AppUpdater.installApk(this@MainActivity, apkFile)
+                }
+            } catch (_: CancellationException) {
+                uiState = uiState.copy(
+                    updateState = UpdateUiState.Available(release),
+                    showUpdateDialog = false
+                )
+            } catch (e: Exception) {
+                uiState = uiState.copy(
+                    updateState = UpdateUiState.Error(
+                        message = e.message ?: "下载更新失败，请重试",
+                        release = release
+                    ),
+                    showUpdateDialog = true
+                )
+            }
+        }
+    }
+
+    private fun cancelUpdateDownload() {
+        updateDownloadJob?.cancel()
+        updateDownloadJob = null
+    }
+
+    private fun triggerPendingApkInstall() {
+        val apk = pendingInstallApk ?: return
+        if (!apk.exists()) {
+            uiState = uiState.copy(
+                updateState = UpdateUiState.Error("安装包缓存已失效，请重新下载", pendingInstallRelease),
+                showUpdateDialog = true
+            )
+            return
+        }
+        if (AppUpdater.canRequestPackageInstalls(this)) {
+            AppUpdater.installApk(this, apk)
+        } else {
+            awaitingInstallPermission = true
+            startActivity(AppUpdater.createUnknownSourcesSettingsIntent(this))
+        }
+    }
+}
