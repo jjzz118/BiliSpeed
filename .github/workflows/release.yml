@@ -96,7 +96,7 @@ jobs:
           SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
           SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
         run: |
-          gradle assembleRelease -x lintVitalAnalyzeRelease -x lintVitalRelease --no-daemon --console=plain
+          gradle assembleRelease --no-daemon --console=plain
           APK_NAME="BiliSpeed-v${{ steps.version.outputs.version_name }}-release.apk"
           cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/$APK_NAME"
 
