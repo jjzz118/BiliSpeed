@@ -113,6 +113,7 @@ data class PlayerUiState(
     val updateState: UpdateUiState = UpdateUiState.Idle,
     val showUpdateDialog: Boolean = false,
     val mediaState: MediaPlaybackState = MediaPlaybackState(),
+    val isLoggedIn: Boolean = false,
     val clipboardHintUrl: String? = null,
     val isFullscreen: Boolean = false,
     val fullscreenView: View? = null
@@ -147,10 +148,13 @@ fun BiliSpeedScreen(
     onCancelDownloadUpdate: () -> Unit,
     onInstallDownloadedApk: () -> Unit,
     onOpenInstallPermissionSettings: () -> Unit,
-    onDismissUpdateDialog: () -> Unit
+    onDismissUpdateDialog: () -> Unit,
+    onOpenLogin: () -> Unit,
+    onLogout: () -> Unit
 ) {
     var showUrlDialog by remember { mutableStateOf(false) }
     var showSettingsDialog by remember { mutableStateOf(false) }
+    var showAccountDialog by remember { mutableStateOf(false) }
     var showFineSlider by remember { mutableStateOf(false) }
     var fullscreenMenuExpanded by remember { mutableStateOf(false) }
 
@@ -173,11 +177,19 @@ fun BiliSpeedScreen(
                 title = uiState.pageTitle.ifBlank { uiState.currentUrl },
                 canGoBack = uiState.canGoBack,
                 desktopMode = uiState.desktopMode,
+                isLoggedIn = uiState.isLoggedIn,
                 onBack = onNavigateBack,
                 onHome = onNavigateHome,
                 onReload = onReload,
                 onOpenUrlDialog = { showUrlDialog = true },
                 onToggleDesktopMode = onToggleDesktopMode,
+                onClickLogin = {
+                    if (uiState.isLoggedIn) {
+                        showAccountDialog = true
+                    } else {
+                        onOpenLogin()
+                    }
+                },
                 onOpenSettings = { showSettingsDialog = true }
             )
 
@@ -316,7 +328,26 @@ fun BiliSpeedScreen(
             onDownloadProxyChange = onDownloadProxyChange,
             onToggleAutoCheckUpdate = onToggleAutoCheckUpdate,
             onCheckUpdateNow = onCheckUpdateNow,
+            onOpenLogin = {
+                showSettingsDialog = false
+                onOpenLogin()
+            },
+            onLogout = onLogout,
             onDismiss = { showSettingsDialog = false }
+        )
+    }
+
+    if (showAccountDialog) {
+        AccountDialog(
+            onReLogin = {
+                showAccountDialog = false
+                onOpenLogin()
+            },
+            onLogout = {
+                showAccountDialog = false
+                onLogout()
+            },
+            onDismiss = { showAccountDialog = false }
         )
     }
 
@@ -337,20 +368,22 @@ private fun TopToolbar(
     title: String,
     canGoBack: Boolean,
     desktopMode: Boolean,
+    isLoggedIn: Boolean,
     onBack: () -> Unit,
     onHome: () -> Unit,
     onReload: () -> Unit,
     onOpenUrlDialog: () -> Unit,
     onToggleDesktopMode: () -> Unit,
+    onClickLogin: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .background(SurfaceCard)
-            .padding(horizontal = 8.dp, vertical = 6.dp),
+            .padding(horizontal = 6.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
     ) {
         ToolbarIconChip(
             label = "←",
@@ -375,13 +408,13 @@ private fun TopToolbar(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = 12.dp),
+                    .padding(horizontal = 10.dp),
                 contentAlignment = Alignment.CenterStart
             ) {
                 Text(
                     text = title,
                     color = TextPrimary,
-                    fontSize = 13.sp,
+                    fontSize = 12.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -393,6 +426,38 @@ private fun TopToolbar(
             onClick = onReload
         )
 
+        // Login status / quick login button
+        Surface(
+            modifier = Modifier
+                .height(32.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .clickable(onClick = onClickLogin),
+            color = if (isLoggedIn) ActiveGreen.copy(alpha = 0.16f) else BiliPink.copy(alpha = 0.22f),
+            border = BorderStroke(1.dp, if (isLoggedIn) ActiveGreen.copy(alpha = 0.7f) else BiliPink),
+            shape = RoundedCornerShape(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                if (isLoggedIn) {
+                    Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(ActiveGreen)
+                    )
+                }
+                Text(
+                    text = if (isLoggedIn) "已登" else "登录",
+                    color = if (isLoggedIn) ActiveGreen else BiliPink,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        }
+
         Surface(
             modifier = Modifier
                 .height(32.dp)
@@ -403,13 +468,13 @@ private fun TopToolbar(
             shape = RoundedCornerShape(8.dp)
         ) {
             Box(
-                modifier = Modifier.padding(horizontal = 8.dp),
+                modifier = Modifier.padding(horizontal = 7.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
                     text = if (desktopMode) "桌面" else "移动",
                     color = if (desktopMode) BiliCyan else TextSecondary,
-                    fontSize = 12.sp,
+                    fontSize = 11.sp,
                     fontWeight = FontWeight.Medium
                 )
             }
@@ -923,6 +988,8 @@ private fun SettingsDialog(
     onDownloadProxyChange: (String) -> Unit,
     onToggleAutoCheckUpdate: (Boolean) -> Unit,
     onCheckUpdateNow: () -> Unit,
+    onOpenLogin: () -> Unit,
+    onLogout: () -> Unit,
     onDismiss: () -> Unit
 ) {
     AlertDialog(
@@ -941,6 +1008,58 @@ private fun SettingsDialog(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                // Bilibili account login card
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = SurfaceElevated,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (uiState.isLoggedIn) "B 站账号：已登录" else "B 站账号：未登录",
+                                color = if (uiState.isLoggedIn) ActiveGreen else BiliPink,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = if (uiState.isLoggedIn) {
+                                    "已解锁 1080P 高画质（切桌面版可选完整清晰度）"
+                                } else {
+                                    "未登录会被 B 站限流至 360P/480P，建议登录一次"
+                                },
+                                color = TextSecondary,
+                                fontSize = 11.sp,
+                                lineHeight = 14.sp
+                            )
+                        }
+                        if (uiState.isLoggedIn) {
+                            OutlinedButton(
+                                onClick = onLogout,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                modifier = Modifier.height(32.dp)
+                            ) {
+                                Text("退出", color = TextSecondary, fontSize = 12.sp)
+                            }
+                        } else {
+                            Button(
+                                onClick = onOpenLogin,
+                                colors = ButtonDefaults.buttonColors(containerColor = BiliPink),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                modifier = Modifier.height(32.dp)
+                            ) {
+                                Text("去登录", color = Color.White, fontSize = 12.sp)
+                            }
+                        }
+                    }
+                }
+
                 SettingSwitchRow(
                     title = "锁定目标倍速",
                     subtitle = "切换分P、清晰度或跳转时自动保持倍速不被重置",
@@ -1077,6 +1196,52 @@ private fun SettingsDialog(
                 colors = ButtonDefaults.buttonColors(containerColor = BiliPink)
             ) {
                 Text("完成", color = Color.White)
+            }
+        }
+    )
+}
+
+@Composable
+private fun AccountDialog(
+    onReLogin: () -> Unit,
+    onLogout: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = SurfaceCard,
+        title = {
+            Text(
+                text = "B 站账号已登录",
+                color = ActiveGreen,
+                fontSize = 17.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+        },
+        text = {
+            Text(
+                text = "你的 B 站登录状态已保存在本机，可解锁 1080P 高画质。若在手机版网页上看不到 1080P 选项，点击顶部「移动 → 桌面」切换到桌面版即可选择完整清晰度。",
+                color = TextPrimary,
+                fontSize = 13.sp,
+                lineHeight = 19.sp
+            )
+        },
+        confirmButton = {
+            Button(
+                onClick = onDismiss,
+                colors = ButtonDefaults.buttonColors(containerColor = BiliPink)
+            ) {
+                Text("知道了", color = Color.White)
+            }
+        },
+        dismissButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                TextButton(onClick = onReLogin) {
+                    Text("切换账号", color = BiliCyan)
+                }
+                TextButton(onClick = onLogout) {
+                    Text("退出登录", color = TextSecondary)
+                }
             }
         }
     )

@@ -76,6 +76,7 @@ class MainActivity : ComponentActivity() {
 
         applyKeepScreenOn(uiState.keepScreenOn)
         webView = createConfiguredWebView()
+        refreshLoginState()
 
         onBackPressedDispatcher.addCallback(
             this,
@@ -195,6 +196,12 @@ class MainActivity : ComponentActivity() {
                     },
                     onDismissUpdateDialog = {
                         uiState = uiState.copy(showUpdateDialog = false)
+                    },
+                    onOpenLogin = {
+                        openBilibiliLogin()
+                    },
+                    onLogout = {
+                        logoutBilibili()
                     }
                 )
             }
@@ -316,6 +323,7 @@ class MainActivity : ComponentActivity() {
                         currentUrl = url.orEmpty(),
                         canGoBack = view?.canGoBack() == true
                     )
+                    refreshLoginState()
                     injectSpeedScript(view)
                 }
 
@@ -329,6 +337,7 @@ class MainActivity : ComponentActivity() {
                         currentUrl = url.orEmpty(),
                         canGoBack = view?.canGoBack() == true
                     )
+                    refreshLoginState()
                     injectSpeedScript(view)
                 }
             }
@@ -628,6 +637,43 @@ class MainActivity : ComponentActivity() {
         } else {
             awaitingInstallPermission = true
             startActivity(AppUpdater.createUnknownSourcesSettingsIntent(this))
+        }
+    }
+
+    private fun refreshLoginState() {
+        val cm = CookieManager.getInstance()
+        val cookies = cm.getCookie("https://www.bilibili.com").orEmpty() +
+            ";" + cm.getCookie("https://m.bilibili.com").orEmpty()
+        val loggedIn = cookies.contains("SESSDATA=")
+        if (loggedIn != uiState.isLoggedIn) {
+            uiState = uiState.copy(isLoggedIn = loggedIn)
+            if (loggedIn) {
+                cm.flush()
+            }
+        }
+    }
+
+    private fun openBilibiliLogin() {
+        val current = webView.url ?: uiState.currentUrl
+        val returnUrl = if (current.isNotBlank() &&
+            !current.contains("passport.bilibili.com", ignoreCase = true)
+        ) {
+            current
+        } else {
+            BiliUrlParser.homeUrl(uiState.desktopMode)
+        }
+        val encoded = java.net.URLEncoder.encode(returnUrl, "UTF-8")
+        loadUrl("https://passport.bilibili.com/login?gourl=$encoded")
+    }
+
+    private fun logoutBilibili() {
+        val cm = CookieManager.getInstance()
+        cm.removeAllCookies {
+            cm.flush()
+            runOnUiThread {
+                uiState = uiState.copy(isLoggedIn = false)
+                webView.reload()
+            }
         }
     }
 }
