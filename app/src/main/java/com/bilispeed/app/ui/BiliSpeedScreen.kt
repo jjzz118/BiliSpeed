@@ -1027,9 +1027,9 @@ private fun SettingsDialog(
                 OutlinedTextField(
                     value = uiState.downloadProxyPrefix,
                     onValueChange = onDownloadProxyChange,
-                    label = { Text("GitHub 下载加速代理（可选）", fontSize = 12.sp) },
+                    label = { Text("自定义下载加速代理（可选）", fontSize = 12.sp) },
                     placeholder = {
-                        Text("如 https://gh-proxy.com/（留空直连）", fontSize = 12.sp)
+                        Text("留空默认启用内置国内多线路自动加速", fontSize = 12.sp)
                     },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()

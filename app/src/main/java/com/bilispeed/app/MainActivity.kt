@@ -566,6 +566,7 @@ class MainActivity : ComponentActivity() {
                 val apkFile = AppUpdater.downloadApk(
                     context = this@MainActivity,
                     release = release,
+                    customProxyPrefix = uiState.downloadProxyPrefix,
                     onProgress = { downloaded, total ->
                         runOnUiThread {
                             uiState = uiState.copy(

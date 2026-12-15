@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.core.content.FileProvider
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -24,8 +25,10 @@ sealed class UpdateCheckResult {
 }
 
 object AppUpdater {
-    private const val CONNECT_TIMEOUT_MS = 12_000
-    private const val READ_TIMEOUT_MS = 20_000
+    private const val CHECK_CONNECT_TIMEOUT_MS = 7_000
+    private const val CHECK_READ_TIMEOUT_MS = 10_000
+    private const val DOWNLOAD_CONNECT_TIMEOUT_MS = 10_000
+    private const val DOWNLOAD_READ_TIMEOUT_MS = 20_000
     private const val MAX_REDIRECTS = 6
 
     suspend fun checkForUpdate(
@@ -37,90 +40,82 @@ object AppUpdater {
         val endpoint = UpdateParser.resolveEndpoint(source)
             ?: return@withContext UpdateCheckResult.NotConfigured
 
-        try {
-            val json = fetchText(endpoint.url)
-            val release = when (endpoint.type) {
-                UpdateSourceType.GITHUB_RELEASES -> UpdateParser.parseGitHubReleaseJson(json, proxyPrefix)
-                UpdateSourceType.CUSTOM_JSON -> UpdateParser.parseCustomManifestJson(json, proxyPrefix)
-            } ?: return@withContext UpdateCheckResult.Error("更新信息中未找到可下载的 APK 文件")
+        val candidates = UpdateParser.buildCheckCandidates(endpoint, proxyPrefix)
+        var lastError: String? = null
 
-            val hasUpdate = UpdateParser.isNewerVersion(
-                remoteVersionName = release.versionName,
-                remoteVersionCode = release.versionCode,
-                currentVersionName = currentVersionName,
-                currentVersionCode = currentVersionCode
-            )
-
-            if (hasUpdate) {
-                UpdateCheckResult.UpdateAvailable(release)
-            } else {
-                UpdateCheckResult.UpToDate(release.versionName)
+        for ((url, type) in candidates) {
+            currentCoroutineContext().ensureActive()
+            try {
+                val json = fetchText(url)
+                val release = when (type) {
+                    UpdateSourceType.GITHUB_RELEASES -> UpdateParser.parseGitHubReleaseJson(json)
+                    UpdateSourceType.CUSTOM_JSON -> UpdateParser.parseCustomManifestJson(json)
+                }
+                if (release != null) {
+                    val hasUpdate = UpdateParser.isNewerVersion(
+                        remoteVersionName = release.versionName,
+                        remoteVersionCode = release.versionCode,
+                        currentVersionName = currentVersionName,
+                        currentVersionCode = currentVersionCode
+                    )
+                    return@withContext if (hasUpdate) {
+                        UpdateCheckResult.UpdateAvailable(release)
+                    } else {
+                        UpdateCheckResult.UpToDate(release.versionName)
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                lastError = e.message ?: e.javaClass.simpleName
             }
-        } catch (e: Exception) {
-            UpdateCheckResult.Error(e.message ?: "检查更新失败，请检查网络或更新源地址")
         }
+
+        UpdateCheckResult.Error(lastError ?: "所有更新线路均连接失败，请稍后重试")
     }
 
     suspend fun downloadApk(
         context: Context,
         release: ReleaseInfo,
+        customProxyPrefix: String = "",
         onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit
     ): File = withContext(Dispatchers.IO) {
         val updatesDir = File(context.cacheDir, "updates").apply { mkdirs() }
-        // Clean previous cached APKs to avoid wasting storage
         updatesDir.listFiles()?.forEach { it.delete() }
 
         val safeVer = release.versionName.replace(Regex("[^0-9A-Za-z._-]"), "_")
         val tempFile = File(updatesDir, "BiliSpeed-$safeVer.apk.part")
         val finalFile = File(updatesDir, "BiliSpeed-$safeVer.apk")
 
-        val connection = openConnectionFollowingRedirects(release.apkUrl)
-        try {
-            val code = connection.responseCode
-            if (code !in 200..299) {
-                throw IOException("下载失败（HTTP $code）")
-            }
+        val candidates = UpdateParser.buildDownloadCandidates(release.apkUrl, customProxyPrefix)
+        var lastError: Exception? = null
 
-            val totalBytes = connection.contentLengthLong
-            var downloadedBytes = 0L
-            var lastReportedBytes = -1L
-
-            connection.inputStream.use { input ->
-                FileOutputStream(tempFile).use { output ->
-                    val buffer = ByteArray(16 * 1024)
-                    while (true) {
-                        currentCoroutineContext().ensureActive()
-                        val read = input.read(buffer)
-                        if (read == -1) break
-                        output.write(buffer, 0, read)
-                        downloadedBytes += read
-                        if (downloadedBytes - lastReportedBytes >= 64 * 1024 || downloadedBytes == totalBytes) {
-                            lastReportedBytes = downloadedBytes
-                            onProgress(downloadedBytes, totalBytes)
-                        }
-                    }
-                    output.flush()
+        for (candidateUrl in candidates) {
+            currentCoroutineContext().ensureActive()
+            try {
+                downloadSingleUrl(candidateUrl, tempFile, onProgress)
+                if (!isValidApkZip(tempFile)) {
+                    tempFile.delete()
+                    throw IOException("当前线路返回的不是有效 APK，切换下一条线路")
                 }
-            }
 
-            if (!isValidApkZip(tempFile)) {
+                if (finalFile.exists()) finalFile.delete()
+                if (!tempFile.renameTo(finalFile)) {
+                    tempFile.copyTo(finalFile, overwrite = true)
+                    tempFile.delete()
+                }
+                onProgress(finalFile.length(), finalFile.length())
+                return@withContext finalFile
+            } catch (e: CancellationException) {
                 tempFile.delete()
-                throw IOException("下载的文件不是有效的 APK 安装包（可能被代理拦截或链接失效）")
-            }
-
-            if (finalFile.exists()) finalFile.delete()
-            if (!tempFile.renameTo(finalFile)) {
-                tempFile.copyTo(finalFile, overwrite = true)
+                throw e
+            } catch (e: Exception) {
                 tempFile.delete()
+                lastError = e
             }
-            onProgress(finalFile.length(), finalFile.length())
-            finalFile
-        } catch (e: Exception) {
-            tempFile.delete()
-            throw e
-        } finally {
-            connection.disconnect()
         }
+
+        throw IOException(lastError?.message ?: "所有下载线路均失败，请检查网络后重试", lastError)
     }
 
     fun canRequestPackageInstalls(context: Context): Boolean {
@@ -152,27 +147,81 @@ object AppUpdater {
         context.startActivity(intent)
     }
 
-    private fun fetchText(urlString: String): String {
-        val connection = openConnectionFollowingRedirects(urlString)
+    private suspend fun downloadSingleUrl(
+        urlString: String,
+        tempFile: File,
+        onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit
+    ) {
+        val connection = openConnectionFollowingRedirects(
+            initialUrl = urlString,
+            connectTimeoutMs = DOWNLOAD_CONNECT_TIMEOUT_MS,
+            readTimeoutMs = DOWNLOAD_READ_TIMEOUT_MS
+        )
         try {
             val code = connection.responseCode
             if (code !in 200..299) {
-                val hint = if (code == 404) "（未找到 Release 或仓库地址有误）" else ""
-                throw IOException("请求失败 HTTP $code$hint")
+                throw IOException("下载失败（HTTP $code）")
             }
-            return connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+
+            val totalBytes = connection.contentLengthLong
+            var downloadedBytes = 0L
+            var lastReportedBytes = -1L
+
+            connection.inputStream.use { input ->
+                FileOutputStream(tempFile).use { output ->
+                    val buffer = ByteArray(16 * 1024)
+                    while (true) {
+                        currentCoroutineContext().ensureActive()
+                        val read = input.read(buffer)
+                        if (read == -1) break
+                        output.write(buffer, 0, read)
+                        downloadedBytes += read
+                        if (downloadedBytes - lastReportedBytes >= 64 * 1024 || downloadedBytes == totalBytes) {
+                            lastReportedBytes = downloadedBytes
+                            onProgress(downloadedBytes, totalBytes)
+                        }
+                    }
+                    output.flush()
+                }
+            }
         } finally {
             connection.disconnect()
         }
     }
 
-    private fun openConnectionFollowingRedirects(initialUrl: String): HttpURLConnection {
+    private fun fetchText(urlString: String): String {
+        val connection = openConnectionFollowingRedirects(
+            initialUrl = urlString,
+            connectTimeoutMs = CHECK_CONNECT_TIMEOUT_MS,
+            readTimeoutMs = CHECK_READ_TIMEOUT_MS
+        )
+        try {
+            val code = connection.responseCode
+            if (code !in 200..299) {
+                throw IOException("HTTP $code")
+            }
+            val text = connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            val trimmed = text.trimStart()
+            if (!trimmed.startsWith("{")) {
+                throw IOException("返回的不是 JSON 格式")
+            }
+            return text
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private fun openConnectionFollowingRedirects(
+        initialUrl: String,
+        connectTimeoutMs: Int,
+        readTimeoutMs: Int
+    ): HttpURLConnection {
         var currentUrl = initialUrl
         repeat(MAX_REDIRECTS) {
             val conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
                 instanceFollowRedirects = false
-                connectTimeout = CONNECT_TIMEOUT_MS
-                readTimeout = READ_TIMEOUT_MS
+                connectTimeout = connectTimeoutMs
+                readTimeout = readTimeoutMs
                 requestMethod = "GET"
                 setRequestProperty("User-Agent", "BiliSpeed-Android-Updater")
                 setRequestProperty("Accept", "application/vnd.github+json, application/json, */*")

@@ -108,16 +108,34 @@ jobs:
         run: |
           TAG_NAME="${{ steps.version.outputs.tag_name }}"
           VERSION_NAME="${{ steps.version.outputs.version_name }}"
-          APK_FILE="$RUNNER_TEMP/BiliSpeed-v${VERSION_NAME}-release.apk"
+          VERSION_CODE="${{ steps.version.outputs.version_code }}"
+          APK_NAME="BiliSpeed-v${VERSION_NAME}-release.apk"
+          APK_FILE="$RUNNER_TEMP/${APK_NAME}"
+          VERSION_JSON="$RUNNER_TEMP/version.json"
           if [ -n "$MANUAL_NOTES" ]; then
             NOTES="$MANUAL_NOTES"
           else
             NOTES=$(git log -1 --pretty=%B)
           fi
-          gh release create "$TAG_NAME" "$APK_FILE" \
+
+          python3 - "$VERSION_CODE" "$VERSION_NAME" "$TAG_NAME" "$APK_NAME" "${{ github.repository }}" "$NOTES" "$VERSION_JSON" <<'PY'
+          import datetime, json, sys
+          version_code, version_name, tag_name, apk_name, repo, notes, out_path = sys.argv[1:8]
+          data = {
+              "versionCode": int(version_code),
+              "versionName": version_name,
+              "apkUrl": f"https://github.com/{repo}/releases/download/{tag_name}/{apk_name}",
+              "changelog": notes.strip(),
+              "publishedAt": datetime.datetime.now(datetime.timezone.utc).isoformat()
+          }
+          with open(out_path, "w", encoding="utf-8") as f:
+              json.dump(data, f, ensure_ascii=False, indent=2)
+          PY
+
+          gh release create "$TAG_NAME" "$APK_FILE" "$VERSION_JSON" \
             --title "哔哩极速播 ${TAG_NAME}" \
             --notes "$NOTES"
 
-      - name: Clean up temporary keystore
+      - name: Clean up temporary files
         if: always()
-        run: rm -f "$RUNNER_TEMP/bilispeed-release.jks"
+        run: rm -f "$RUNNER_TEMP/bilispeed-release.jks" "$RUNNER_TEMP/version.json"

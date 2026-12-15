@@ -17,20 +17,31 @@ enum class UpdateSourceType {
 
 data class ResolvedUpdateEndpoint(
     val url: String,
-    val type: UpdateSourceType
+    val type: UpdateSourceType,
+    val githubRepo: String? = null
 )
 
 object UpdateParser {
+
+    val DEFAULT_CHINA_PROXIES = listOf(
+        "https://gh-proxy.com/",
+        "https://hk.gh-proxy.com/",
+        "https://ghfast.top/"
+    )
 
     private val OWNER_REPO_REGEX = Regex("""^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$""")
     private val GITHUB_URL_REGEX = Regex(
         """^https?://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:\.git)?(?:/.*)?$""",
         RegexOption.IGNORE_CASE
     )
+    private val GITHUB_API_REGEX = Regex(
+        """^https?://api\.github\.com/repos/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/releases""",
+        RegexOption.IGNORE_CASE
+    )
 
     /**
      * Resolves user-configured update source:
-     * - "owner/repo" or "https://github.com/owner/repo" -> GitHub Releases API
+     * - "owner/repo" or "https://github.com/owner/repo" -> GitHub Releases
      * - Any other http(s) URL -> Custom version.json manifest URL
      */
     fun resolveEndpoint(rawSource: String): ResolvedUpdateEndpoint? {
@@ -40,7 +51,8 @@ object UpdateParser {
         if (OWNER_REPO_REGEX.matches(trimmed)) {
             return ResolvedUpdateEndpoint(
                 url = "https://api.github.com/repos/$trimmed/releases/latest",
-                type = UpdateSourceType.GITHUB_RELEASES
+                type = UpdateSourceType.GITHUB_RELEASES,
+                githubRepo = trimmed
             )
         }
 
@@ -49,37 +61,89 @@ object UpdateParser {
             val repo = ghMatch.groupValues[1]
             return ResolvedUpdateEndpoint(
                 url = "https://api.github.com/repos/$repo/releases/latest",
-                type = UpdateSourceType.GITHUB_RELEASES
+                type = UpdateSourceType.GITHUB_RELEASES,
+                githubRepo = repo
+            )
+        }
+
+        val apiMatch = GITHUB_API_REGEX.find(trimmed)
+        if (apiMatch != null) {
+            return ResolvedUpdateEndpoint(
+                url = trimmed,
+                type = UpdateSourceType.GITHUB_RELEASES,
+                githubRepo = apiMatch.groupValues[1]
             )
         }
 
         if (trimmed.startsWith("http://", ignoreCase = true) ||
             trimmed.startsWith("https://", ignoreCase = true)
         ) {
-            val type = if (trimmed.contains("api.github.com/repos/", ignoreCase = true)) {
-                UpdateSourceType.GITHUB_RELEASES
-            } else {
-                UpdateSourceType.CUSTOM_JSON
-            }
-            return ResolvedUpdateEndpoint(url = trimmed, type = type)
+            return ResolvedUpdateEndpoint(url = trimmed, type = UpdateSourceType.CUSTOM_JSON)
         }
 
         return null
     }
 
+    /**
+     * Builds ordered candidate manifest URLs for checking updates, prioritizing China-accessible
+     * release download mirrors (which avoid api.github.com 403 rate limits) with automatic fallback.
+     */
+    fun buildCheckCandidates(
+        endpoint: ResolvedUpdateEndpoint,
+        customProxyPrefix: String = ""
+    ): List<Pair<String, UpdateSourceType>> {
+        val out = LinkedHashSet<Pair<String, UpdateSourceType>>()
+        val proxies = buildProxyList(customProxyPrefix)
+
+        if (endpoint.type == UpdateSourceType.GITHUB_RELEASES && !endpoint.githubRepo.isNullOrBlank()) {
+            val repo = endpoint.githubRepo
+            val releaseManifestUrl = "https://github.com/$repo/releases/latest/download/version.json"
+            // 1. China-friendly proxy mirrors for latest release version.json (no API 403 limit)
+            for (proxy in proxies) {
+                out.add(applyProxyPrefix(releaseManifestUrl, proxy) to UpdateSourceType.CUSTOM_JSON)
+            }
+            // 2. Direct release version.json
+            out.add(releaseManifestUrl to UpdateSourceType.CUSTOM_JSON)
+            // 3. Fallback to official GitHub Releases API (for repos without version.json asset)
+            out.add(endpoint.url to UpdateSourceType.GITHUB_RELEASES)
+        } else {
+            if (isGitHubDownloadableUrl(endpoint.url)) {
+                for (proxy in proxies) {
+                    out.add(applyProxyPrefix(endpoint.url, proxy) to UpdateSourceType.CUSTOM_JSON)
+                }
+            }
+            out.add(endpoint.url to UpdateSourceType.CUSTOM_JSON)
+        }
+
+        return out.toList()
+    }
+
+    /**
+     * Builds ordered candidate APK download URLs (custom proxy -> built-in China proxies -> direct).
+     */
+    fun buildDownloadCandidates(rawApkUrl: String, customProxyPrefix: String = ""): List<String> {
+        val cleanUrl = stripKnownProxyPrefix(rawApkUrl)
+        val out = LinkedHashSet<String>()
+        if (isGitHubDownloadableUrl(cleanUrl)) {
+            for (proxy in buildProxyList(customProxyPrefix)) {
+                out.add(applyProxyPrefix(cleanUrl, proxy))
+            }
+        }
+        out.add(cleanUrl)
+        return out.toList()
+    }
+
     fun applyProxyPrefix(downloadUrl: String, proxyPrefix: String): String {
         val prefix = proxyPrefix.trim()
         if (prefix.isEmpty()) return downloadUrl
-        if (!downloadUrl.startsWith("https://github.com", ignoreCase = true) &&
-            !downloadUrl.startsWith("https://raw.githubusercontent.com", ignoreCase = true)
-        ) {
+        if (!isGitHubDownloadableUrl(downloadUrl)) {
             return downloadUrl
         }
         val normalizedPrefix = if (prefix.endsWith("/")) prefix else "$prefix/"
         return normalizedPrefix + downloadUrl
     }
 
-    fun parseGitHubReleaseJson(jsonText: String, proxyPrefix: String = ""): ReleaseInfo? {
+    fun parseGitHubReleaseJson(jsonText: String): ReleaseInfo? {
         val root = JSONObject(jsonText)
         val tagName = root.optString("tag_name").trim()
         val versionName = tagName.ifEmpty { root.optString("name").trim() }
@@ -109,13 +173,13 @@ object UpdateParser {
         return ReleaseInfo(
             versionName = cleanVersionLabel(versionName),
             versionCode = null,
-            apkUrl = applyProxyPrefix(apkUrl, proxyPrefix),
+            apkUrl = stripKnownProxyPrefix(apkUrl),
             releaseNotes = body,
             publishedAt = publishedAt
         )
     }
 
-    fun parseCustomManifestJson(jsonText: String, proxyPrefix: String = ""): ReleaseInfo? {
+    fun parseCustomManifestJson(jsonText: String): ReleaseInfo? {
         val root = JSONObject(jsonText)
         val versionName = root.optString("versionName")
             .ifBlank { root.optString("version") }
@@ -141,7 +205,7 @@ object UpdateParser {
         return ReleaseInfo(
             versionName = cleanVersionLabel(versionName.ifEmpty { "build-$versionCode" }),
             versionCode = versionCode,
-            apkUrl = applyProxyPrefix(apkUrl, proxyPrefix),
+            apkUrl = stripKnownProxyPrefix(apkUrl),
             releaseNotes = notes,
             publishedAt = root.optString("publishedAt").trim()
         )
@@ -173,6 +237,28 @@ object UpdateParser {
 
     fun cleanVersionLabel(raw: String): String =
         raw.trim().removePrefix("v").removePrefix("V")
+
+    private fun buildProxyList(customProxyPrefix: String): List<String> {
+        val list = LinkedHashSet<String>()
+        val custom = customProxyPrefix.trim()
+        if (custom.isNotEmpty()) {
+            list.add(if (custom.endsWith("/")) custom else "$custom/")
+        }
+        list.addAll(DEFAULT_CHINA_PROXIES)
+        return list.toList()
+    }
+
+    private fun isGitHubDownloadableUrl(url: String): Boolean =
+        url.startsWith("https://github.com/", ignoreCase = true) ||
+            url.startsWith("https://raw.githubusercontent.com/", ignoreCase = true)
+
+    private fun stripKnownProxyPrefix(url: String): String {
+        val idx = url.indexOf("https://github.com/", startIndex = 1, ignoreCase = true)
+        if (idx > 0) return url.substring(idx)
+        val rawIdx = url.indexOf("https://raw.githubusercontent.com/", startIndex = 1, ignoreCase = true)
+        if (rawIdx > 0) return url.substring(rawIdx)
+        return url
+    }
 
     private fun parseNumericParts(version: String): List<Int> {
         val core = cleanVersionLabel(version).substringBefore('-').substringBefore('+')
