@@ -5,17 +5,59 @@
 
 $ErrorActionPreference = "Stop"
 
-$env:JAVA_HOME = "E:\Android Studio\jbr"
-$env:ANDROID_HOME = "E:\Android Studio Date\Sdk"
-$env:GRADLE_USER_HOME = "E:\Android Studio Date\Gradle"
-
 $projectDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location $projectDir
 
-$gradleBat = "E:\Android Studio Date\Gradle\wrapper\dists\gradle-9.9.1-bin\abslneqcpnpttav41b584krh9\gradle-9.9.1\bin\gradle.bat"
+# Auto-detect JAVA_HOME if not already configured in the environment
+if (-not $env:JAVA_HOME -or -not (Test-Path (Join-Path $env:JAVA_HOME "bin\java.exe"))) {
+    $jbrCandidates = @()
+    $regKeys = @(
+        "HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*",
+        "HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*",
+        "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*"
+    )
+    $asUninstall = Get-ItemProperty $regKeys -ErrorAction SilentlyContinue |
+        Where-Object { $_.DisplayName -like "*Android Studio*" } |
+        Select-Object -First 1
+    if ($asUninstall -and $asUninstall.UninstallString) {
+        $asDir = Split-Path -Parent ($asUninstall.UninstallString.Trim('"'))
+        $jbrCandidates += (Join-Path $asDir "jbr")
+    }
+    $jbrCandidates += @(
+        "C:\Program Files\Android\Android Studio\jbr",
+        "D:\Android Studio\jbr",
+        "E:\Android Studio\jbr"
+    )
+    foreach ($candidate in $jbrCandidates) {
+        if ($candidate -and (Test-Path (Join-Path $candidate "bin\java.exe"))) {
+            $env:JAVA_HOME = $candidate
+            break
+        }
+    }
+}
+
+# Resolve Gradle executable: gradlew.bat -> gradle in PATH -> cached wrapper distribution
+$gradleCmd = $null
+if (Test-Path (Join-Path $projectDir "gradlew.bat")) {
+    $gradleCmd = Join-Path $projectDir "gradlew.bat"
+} elseif (Get-Command gradle -ErrorAction SilentlyContinue) {
+    $gradleCmd = (Get-Command gradle).Source
+} else {
+    $gradleHome = if ($env:GRADLE_USER_HOME) { $env:GRADLE_USER_HOME } else { Join-Path $env:USERPROFILE ".gradle" }
+    $distHit = Get-ChildItem (Join-Path $gradleHome "wrapper\dists") -Recurse -Depth 4 -Filter "gradle.bat" -ErrorAction SilentlyContinue |
+        Sort-Object FullName -Descending |
+        Select-Object -First 1
+    if ($distHit) {
+        $gradleCmd = $distHit.FullName
+    }
+}
+
+if (-not $gradleCmd) {
+    throw "Gradle executable not found. Please install Gradle or set GRADLE_USER_HOME."
+}
 
 Write-Host "==> Running unit tests and building signed Release APK..." -ForegroundColor Cyan
-& $gradleBat testDebugUnitTest assembleRelease --no-daemon --console=plain
+& $gradleCmd testDebugUnitTest assembleRelease --no-daemon --console=plain
 if ($LASTEXITCODE -ne 0) {
     throw "Gradle build failed with exit code $LASTEXITCODE"
 }
