@@ -1,0 +1,1016 @@
+package com.bilispeed.app.ui
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableDoubleStateOf
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.bilispeed.app.data.SpeedPrefs
+import com.bilispeed.app.ui.components.BackIcon
+import com.bilispeed.app.ui.components.BoltIcon
+import com.bilispeed.app.ui.components.LockIcon
+import com.bilispeed.app.ui.components.PauseIcon
+import com.bilispeed.app.ui.components.PlayIcon
+import com.bilispeed.app.ui.components.SunIcon
+import com.bilispeed.app.ui.components.VolumeIcon
+import com.bilispeed.app.ui.theme.BiliCyan
+import com.bilispeed.app.ui.theme.BiliPink
+import com.bilispeed.app.web.MediaPlaybackState
+import com.bilispeed.app.web.QualityOption
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+private enum class DragGestureMode {
+    NONE,
+    SEEK,
+    BRIGHTNESS,
+    VOLUME
+}
+
+private enum class FullscreenModal {
+    NONE,
+    SPEED,
+    QUALITY
+}
+
+@Composable
+fun CustomFullscreenPlayerOverlay(
+    title: String,
+    mediaState: MediaPlaybackState,
+    targetSpeed: Float,
+    boostSpeed: Float,
+    longPressBoostEnabled: Boolean,
+    getBrightness: () -> Float,
+    setBrightness: (Float) -> Unit,
+    getVolume: () -> Float,
+    setVolume: (Float) -> Unit,
+    onExitFullscreen: () -> Unit,
+    onTogglePlay: () -> Unit,
+    onSeekDelta: (Float) -> Unit,
+    onSeekTo: (Double) -> Unit,
+    onSelectSpeed: (Float) -> Unit,
+    onSelectBoostSpeed: (Float) -> Unit,
+    onLongPressBoostChange: (Boolean) -> Unit,
+    onToggleDanmaku: (Boolean) -> Unit,
+    onSelectQuality: (Int) -> Unit
+) {
+    val scope = rememberCoroutineScope()
+
+    var controlsVisible by remember { mutableStateOf(true) }
+    var isLocked by remember { mutableStateOf(false) }
+    var lockButtonVisible by remember { mutableStateOf(false) }
+    var activeModal by remember { mutableStateOf(FullscreenModal.NONE) }
+    var interactionTick by remember { mutableIntStateOf(0) }
+
+    // Live gesture HUD states
+    var isLongPressBoosting by remember { mutableStateOf(false) }
+    var dragMode by remember { mutableStateOf(DragGestureMode.NONE) }
+    var seekPreviewTime by remember { mutableDoubleStateOf(0.0) }
+    var seekDeltaPreview by remember { mutableDoubleStateOf(0.0) }
+    var brightnessPreview by remember { mutableFloatStateOf(0.5f) }
+    var volumePreview by remember { mutableFloatStateOf(0.5f) }
+    var doubleTapIndicator by remember { mutableStateOf<Boolean?>(null) } // true=play, false=pause
+
+    // Slider local drag state so scrubbing feels instantaneous without jitter from 350ms JS bridge ticks
+    var isScrubbingSlider by remember { mutableStateOf(false) }
+    var sliderDragSeconds by remember { mutableDoubleStateOf(0.0) }
+
+    // Keep fresh references inside pointerInput
+    val latestMedia by rememberUpdatedState(mediaState)
+    val latestLocked by rememberUpdatedState(isLocked)
+    val latestLongPressEnabled by rememberUpdatedState(longPressBoostEnabled)
+    val latestActiveModal by rememberUpdatedState(activeModal)
+
+    // Auto-hide controls after 3.5s of inactivity when playing
+    LaunchedEffect(controlsVisible, interactionTick, activeModal, isScrubbingSlider, mediaState.isPlaying) {
+        if (controlsVisible && activeModal == FullscreenModal.NONE && !isScrubbingSlider && mediaState.isPlaying) {
+            delay(3500)
+            controlsVisible = false
+        }
+    }
+
+    // Auto-hide unlock icon when screen is locked
+    LaunchedEffect(lockButtonVisible, isLocked) {
+        if (isLocked && lockButtonVisible) {
+            delay(2800)
+            lockButtonVisible = false
+        }
+    }
+
+    // Auto-clear double-tap feedback badge
+    LaunchedEffect(doubleTapIndicator) {
+        if (doubleTapIndicator != null) {
+            delay(650)
+            doubleTapIndicator = null
+        }
+    }
+
+    var pendingSingleTapJob by remember { mutableStateOf<Job?>(null) }
+    var lastTapTimeMs by remember { mutableLongStateOf(0L) }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        // 1. Full-screen native gesture capture surface (replaces Bilibili's touch handling 100%)
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(Unit) {
+                    val touchSlopPx = viewConfiguration.touchSlop.coerceAtLeast(16f)
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        val startPos = down.position
+                        val viewW = size.width.coerceAtLeast(1).toFloat()
+                        val viewH = size.height.coerceAtLeast(1).toFloat()
+
+                        var currentMode = DragGestureMode.NONE
+                        var movedBeyondSlop = false
+                        var boostTriggered = false
+                        var startBrightness = 0.5f
+                        var startVolume = 0.5f
+                        var startVideoTime = latestMedia.currentTime
+                        val totalDur = latestMedia.duration
+
+                        // Start 260ms long-press timer when unlocked & no modal open
+                        var holdJob: Job? = if (!latestLocked && latestLongPressEnabled && latestActiveModal == FullscreenModal.NONE) {
+                            scope.launch {
+                                delay(260)
+                                boostTriggered = true
+                                isLongPressBoosting = true
+                                controlsVisible = false
+                                onLongPressBoostChange(true)
+                            }
+                        } else {
+                            null
+                        }
+
+                        var totalDx = 0f
+                        var totalDy = 0f
+
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val activeChanges = event.changes
+                            if (activeChanges.all { !it.pressed }) {
+                                break
+                            }
+                            if (activeChanges.size > 1) {
+                                holdJob?.cancel()
+                                holdJob = null
+                                continue
+                            }
+
+                            val change = activeChanges[0]
+                            val delta = change.positionChange()
+                            totalDx += delta.x
+                            totalDy += delta.y
+
+                            if (boostTriggered) {
+                                change.consume()
+                                continue
+                            }
+
+                            if (!movedBeyondSlop && (abs(totalDx) > touchSlopPx || abs(totalDy) > touchSlopPx)) {
+                                movedBeyondSlop = true
+                                holdJob?.cancel()
+                                holdJob = null
+
+                                if (!latestLocked && latestActiveModal == FullscreenModal.NONE) {
+                                    if (abs(totalDx) > abs(totalDy) && totalDur > 0.0) {
+                                        currentMode = DragGestureMode.SEEK
+                                        startVideoTime = latestMedia.currentTime
+                                        dragMode = DragGestureMode.SEEK
+                                    } else if (abs(totalDy) >= abs(totalDx)) {
+                                        if (startPos.x < viewW * 0.5f) {
+                                            currentMode = DragGestureMode.BRIGHTNESS
+                                            startBrightness = getBrightness()
+                                            brightnessPreview = startBrightness
+                                            dragMode = DragGestureMode.BRIGHTNESS
+                                        } else {
+                                            currentMode = DragGestureMode.VOLUME
+                                            startVolume = getVolume()
+                                            volumePreview = startVolume
+                                            dragMode = DragGestureMode.VOLUME
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (movedBeyondSlop && currentMode != DragGestureMode.NONE) {
+                                change.consume()
+                                when (currentMode) {
+                                    DragGestureMode.SEEK -> {
+                                        val scrubSpan = totalDur.coerceAtMost(180.0)
+                                        val deltaSec = (totalDx / viewW) * scrubSpan
+                                        val nextTime = (startVideoTime + deltaSec).coerceIn(0.0, totalDur)
+                                        seekPreviewTime = nextTime
+                                        seekDeltaPreview = nextTime - startVideoTime
+                                    }
+                                    DragGestureMode.BRIGHTNESS -> {
+                                        val nextB = (startBrightness - (totalDy / (viewH * 0.65f))).coerceIn(0.02f, 1.0f)
+                                        brightnessPreview = nextB
+                                        setBrightness(nextB)
+                                    }
+                                    DragGestureMode.VOLUME -> {
+                                        val nextV = (startVolume - (totalDy / (viewH * 0.65f))).coerceIn(0.0f, 1.0f)
+                                        volumePreview = nextV
+                                        setVolume(nextV)
+                                    }
+                                    DragGestureMode.NONE -> Unit
+                                }
+                            }
+                        }
+
+                        // Pointer lifted
+                        holdJob?.cancel()
+                        if (boostTriggered) {
+                            isLongPressBoosting = false
+                            onLongPressBoostChange(false)
+                        } else if (currentMode == DragGestureMode.SEEK) {
+                            onSeekTo(seekPreviewTime)
+                            dragMode = DragGestureMode.NONE
+                        } else if (currentMode != DragGestureMode.NONE) {
+                            dragMode = DragGestureMode.NONE
+                        } else if (!movedBeyondSlop) {
+                            // Clean tap (distinguish single-tap vs double-tap)
+                            if (latestLocked) {
+                                lockButtonVisible = !lockButtonVisible
+                            } else if (latestActiveModal != FullscreenModal.NONE) {
+                                activeModal = FullscreenModal.NONE
+                            } else {
+                                val now = System.currentTimeMillis()
+                                if (now - lastTapTimeMs < 240L) {
+                                    pendingSingleTapJob?.cancel()
+                                    pendingSingleTapJob = null
+                                    lastTapTimeMs = 0L
+                                    doubleTapIndicator = !latestMedia.isPlaying
+                                    onTogglePlay()
+                                } else {
+                                    lastTapTimeMs = now
+                                    pendingSingleTapJob?.cancel()
+                                    pendingSingleTapJob = scope.launch {
+                                        delay(240L)
+                                        controlsVisible = !controlsVisible
+                                        interactionTick++
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+        )
+
+        // 2. Ultra-clean Long-Press Boost HUD (only visible while holding; zero clutter!)
+        AnimatedVisibility(
+            visible = isLongPressBoosting,
+            enter = fadeIn(tween(140)) + scaleIn(initialScale = 0.92f, animationSpec = tween(160)),
+            exit = fadeOut(tween(120)) + scaleOut(targetScale = 0.94f, animationSpec = tween(120)),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 14.dp)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = Color(0x78000000),
+                border = BorderStroke(1.dp, Color(0x30FFFFFF))
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    BoltIcon(color = BiliPink, size = 12.dp)
+                    Text(
+                        text = "▶▶ ${formatSpeed(boostSpeed)}",
+                        color = Color.White,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
+
+        // 3. Center Gesture HUD (Seek / Brightness / Volume / Double-Tap Play-Pause)
+        AnimatedVisibility(
+            visible = dragMode != DragGestureMode.NONE || doubleTapIndicator != null,
+            enter = fadeIn(tween(120)) + scaleIn(initialScale = 0.92f),
+            exit = fadeOut(tween(160)),
+            modifier = Modifier.align(Alignment.Center)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = Color(0xB811141C),
+                border = BorderStroke(1.dp, Color(0x28FFFFFF))
+            ) {
+                when {
+                    dragMode == DragGestureMode.SEEK -> {
+                        val sign = if (seekDeltaPreview >= 0) "+" else ""
+                        Column(
+                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = "${formatTime(seekPreviewTime)} / ${formatTime(mediaState.duration)}",
+                                color = Color.White,
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "${sign}${seekDeltaPreview.roundToInt()} 秒",
+                                color = BiliPink,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                    dragMode == DragGestureMode.BRIGHTNESS -> {
+                        MeterHudRow(
+                            icon = { SunIcon(color = Color.White, size = 18.dp) },
+                            label = "亮度",
+                            fraction = brightnessPreview,
+                            accent = BiliPink
+                        )
+                    }
+                    dragMode == DragGestureMode.VOLUME -> {
+                        MeterHudRow(
+                            icon = { VolumeIcon(color = Color.White, size = 18.dp) },
+                            label = "音量",
+                            fraction = volumePreview,
+                            accent = BiliCyan
+                        )
+                    }
+                    doubleTapIndicator != null -> {
+                        Box(
+                            modifier = Modifier.padding(18.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (doubleTapIndicator == true) {
+                                PlayIcon(color = Color.White, size = 28.dp)
+                            } else {
+                                PauseIcon(color = Color.White, size = 28.dp)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 4. Screen-lock unlock button (left center)
+        AnimatedVisibility(
+            visible = isLocked && lockButtonVisible,
+            enter = fadeIn(tween(180)) + scaleIn(initialScale = 0.9f),
+            exit = fadeOut(tween(180)),
+            modifier = Modifier
+                .align(Alignment.CenterStart)
+                .padding(start = 24.dp)
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = Color(0xB311141C),
+                border = BorderStroke(1.dp, BiliPink.copy(alpha = 0.65f)),
+                modifier = Modifier
+                    .size(46.dp)
+                    .clip(CircleShape)
+                    .clickable {
+                        isLocked = false
+                        lockButtonVisible = false
+                        controlsVisible = true
+                        interactionTick++
+                    }
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    LockIcon(color = BiliPink, locked = true, size = 20.dp)
+                }
+            }
+        }
+
+        // 5. Custom Top Control Bar
+        AnimatedVisibility(
+            visible = controlsVisible && !isLocked && activeModal == FullscreenModal.NONE,
+            enter = slideInVertically(tween(200, easing = FastOutSlowInEasing)) { -it } + fadeIn(tween(180)),
+            exit = slideOutVertically(tween(180, easing = FastOutSlowInEasing)) { -it } + fadeOut(tween(150)),
+            modifier = Modifier.align(Alignment.TopCenter)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(listOf(Color(0xB8000000), Color.Transparent))
+                    )
+                    .padding(horizontal = 18.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = Color(0x38FFFFFF),
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onExitFullscreen)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        BackIcon(color = Color.White, size = 18.dp)
+                    }
+                }
+
+                Text(
+                    text = title.ifBlank { "正在播放" },
+                    color = Color.White,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+
+                // Quality switcher pill (when Bilibili exposes quality options)
+                if (mediaState.qualities.isNotEmpty()) {
+                    val label = mediaState.currentQualityLabel.ifBlank {
+                        mediaState.qualities.firstOrNull { it.active }?.label ?: "画质"
+                    }
+                    PlayerTopPill(
+                        text = label,
+                        accent = false,
+                        onClick = {
+                            interactionTick++
+                            activeModal = FullscreenModal.QUALITY
+                        }
+                    )
+                }
+
+                // Danmaku toggle pill
+                PlayerTopPill(
+                    text = if (mediaState.danmakuVisible) "弹幕 开" else "弹幕 关",
+                    accent = mediaState.danmakuVisible,
+                    onClick = {
+                        interactionTick++
+                        onToggleDanmaku(!mediaState.danmakuVisible)
+                    }
+                )
+
+                // Screen lock button
+                Surface(
+                    shape = CircleShape,
+                    color = Color(0x38FFFFFF),
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .clickable {
+                            isLocked = true
+                            controlsVisible = false
+                            lockButtonVisible = true
+                        }
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        LockIcon(color = Color.White, locked = false, size = 16.dp)
+                    }
+                }
+            }
+        }
+
+        // 6. Custom Bottom Control Bar (Real-time Seekbar + Play/Pause + Speed & Long-Press Speed)
+        AnimatedVisibility(
+            visible = controlsVisible && !isLocked && activeModal == FullscreenModal.NONE,
+            enter = slideInVertically(tween(200, easing = FastOutSlowInEasing)) { it } + fadeIn(tween(180)),
+            exit = slideOutVertically(tween(180, easing = FastOutSlowInEasing)) { it } + fadeOut(tween(150)),
+            modifier = Modifier.align(Alignment.BottomCenter)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(listOf(Color.Transparent, Color(0xCC000000)))
+                    )
+                    .padding(horizontal = 20.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                // Seekbar row
+                val duration = mediaState.duration.coerceAtLeast(1.0)
+                val displayTime = if (isScrubbingSlider) sliderDragSeconds else mediaState.currentTime.coerceIn(0.0, duration)
+                val sliderFraction = (displayTime / duration).toFloat().coerceIn(0f, 1f)
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = formatTime(displayTime),
+                        color = Color.White,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Slider(
+                        value = sliderFraction,
+                        onValueChange = { frac ->
+                            isScrubbingSlider = true
+                            sliderDragSeconds = frac * duration
+                            interactionTick++
+                        },
+                        onValueChangeFinished = {
+                            onSeekTo(sliderDragSeconds)
+                            isScrubbingSlider = false
+                            interactionTick++
+                        },
+                        colors = SliderDefaults.colors(
+                            thumbColor = BiliPink,
+                            activeTrackColor = BiliPink,
+                            inactiveTrackColor = Color(0x4DFFFFFF)
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(28.dp)
+                    )
+                    Text(
+                        text = formatTime(mediaState.duration),
+                        color = Color.White.copy(alpha = 0.78f),
+                        fontSize = 12.sp
+                    )
+                }
+
+                // Bottom action row
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = BiliPink,
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .clickable {
+                                    interactionTick++
+                                    onTogglePlay()
+                                }
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                if (mediaState.isPlaying) {
+                                    PauseIcon(color = Color.White, size = 18.dp)
+                                } else {
+                                    PlayIcon(color = Color.White, size = 18.dp)
+                                }
+                            }
+                        }
+
+                        PlayerTopPill(text = "-10s", accent = false) {
+                            interactionTick++
+                            onSeekDelta(-10f)
+                        }
+                        PlayerTopPill(text = "+10s", accent = false) {
+                            interactionTick++
+                            onSeekDelta(10f)
+                        }
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        // Long-press boost quick indicator
+                        PlayerTopPill(
+                            text = if (longPressBoostEnabled) "长按 ${formatSpeed(boostSpeed)}" else "长按关",
+                            accent = false,
+                            cyanAccent = longPressBoostEnabled,
+                            onClick = {
+                                interactionTick++
+                                activeModal = FullscreenModal.SPEED
+                            }
+                        )
+
+                        // Speed selector pill
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = BiliPink,
+                            modifier = Modifier
+                                .height(34.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable {
+                                    interactionTick++
+                                    activeModal = FullscreenModal.SPEED
+                                }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 13.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                BoltIcon(color = Color.White, size = 13.dp)
+                                Text(
+                                    text = "倍速 ${formatSpeed(targetSpeed)}",
+                                    color = Color.White,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 7. In-Fullscreen Speed & Long-Press Picker Modal (tap outside to close)
+        AnimatedVisibility(
+            visible = activeModal == FullscreenModal.SPEED,
+            enter = fadeIn(tween(160)),
+            exit = fadeOut(tween(140))
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.45f))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = { activeModal = FullscreenModal.NONE }
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = Color(0xF2151822),
+                    border = BorderStroke(1.dp, Color(0x2EFFFFFF)),
+                    modifier = Modifier
+                        .animateEnterExit(
+                            enter = scaleIn(
+                                initialScale = 0.92f,
+                                animationSpec = spring(dampingRatio = 0.78f, stiffness = 520f)
+                            ),
+                            exit = scaleOut(targetScale = 0.94f, animationSpec = tween(140))
+                        )
+                        .padding(horizontal = 24.dp, vertical = 14.dp)
+                        .widthIn(min = 320.dp, max = 460.dp)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {}
+                        )
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .verticalScroll(rememberScrollState())
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "播放倍速 · ${formatSpeed(targetSpeed)}",
+                                color = Color.White,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = BiliPink,
+                                modifier = Modifier
+                                    .height(32.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { activeModal = FullscreenModal.NONE }
+                            ) {
+                                Box(
+                                    modifier = Modifier.padding(horizontal = 14.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text("完成", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+
+                        SpeedPrefs.PRESET_SPEEDS.chunked(4).forEach { rowSpeeds ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                rowSpeeds.forEach { sp ->
+                                    val selected = abs(targetSpeed - sp) < 0.03f
+                                    val bg by animateColorAsState(
+                                        targetValue = if (selected) BiliPink else Color(0x1FFFFFFF),
+                                        animationSpec = tween(160),
+                                        label = "fsModalSpeedBg"
+                                    )
+                                    Surface(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(36.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .clickable { onSelectSpeed(sp) },
+                                        color = bg,
+                                        shape = RoundedCornerShape(10.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Text(
+                                                text = formatSpeed(sp),
+                                                color = Color.White,
+                                                fontSize = 13.sp,
+                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "长按画面加速倍速 · ${formatSpeed(boostSpeed)}",
+                            color = BiliCyan,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(7.dp)
+                        ) {
+                            SpeedPrefs.BOOST_PRESET_SPEEDS.forEach { sp ->
+                                val selected = abs(boostSpeed - sp) < 0.03f
+                                val bg by animateColorAsState(
+                                    targetValue = if (selected) BiliCyan else Color(0x1FFFFFFF),
+                                    animationSpec = tween(160),
+                                    label = "fsModalBoostBg"
+                                )
+                                Surface(
+                                    modifier = Modifier
+                                        .height(34.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable { onSelectBoostSpeed(sp) },
+                                    color = bg,
+                                    shape = RoundedCornerShape(10.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier.padding(horizontal = 12.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = formatSpeed(sp),
+                                            color = Color.White,
+                                            fontSize = 12.sp,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 8. In-Fullscreen Quality Switcher Modal (right side sheet style)
+        AnimatedVisibility(
+            visible = activeModal == FullscreenModal.QUALITY,
+            enter = fadeIn(tween(160)),
+            exit = fadeOut(tween(140))
+        ) {
+            QualityPickerModal(
+                qualities = mediaState.qualities,
+                onSelect = { idx ->
+                    onSelectQuality(idx)
+                    activeModal = FullscreenModal.NONE
+                },
+                onDismiss = { activeModal = FullscreenModal.NONE }
+            )
+        }
+    }
+}
+
+@Composable
+private fun QualityPickerModal(
+    qualities: List<QualityOption>,
+    onSelect: (Int) -> Unit,
+    onDismiss: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.40f))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onDismiss
+            ),
+        contentAlignment = Alignment.CenterEnd
+    ) {
+        Surface(
+            color = Color(0xEB151822),
+            border = BorderStroke(1.dp, Color(0x28FFFFFF)),
+            modifier = Modifier
+                .fillMaxHeight()
+                .width(220.dp)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {}
+                )
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = "切换清晰度",
+                    color = Color.White,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(bottom = 4.dp)
+                )
+                qualities.forEach { q ->
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (q.active) BiliPink.copy(alpha = 0.25f) else Color(0x18FFFFFF),
+                        border = if (q.active) BorderStroke(1.dp, BiliPink) else null,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(40.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { onSelect(q.index) }
+                    ) {
+                        Box(
+                            modifier = Modifier.padding(horizontal = 12.dp),
+                            contentAlignment = Alignment.CenterStart
+                        ) {
+                            Text(
+                                text = q.label,
+                                color = if (q.active) BiliPink else Color.White,
+                                fontSize = 13.sp,
+                                fontWeight = if (q.active) FontWeight.Bold else FontWeight.Normal,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlayerTopPill(
+    text: String,
+    accent: Boolean,
+    cyanAccent: Boolean = false,
+    onClick: () -> Unit
+) {
+    val bg = when {
+        accent -> BiliPink.copy(alpha = 0.28f)
+        cyanAccent -> BiliCyan.copy(alpha = 0.24f)
+        else -> Color(0x36FFFFFF)
+    }
+    val fg = when {
+        accent -> BiliPink
+        cyanAccent -> BiliCyan
+        else -> Color.White
+    }
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = bg,
+        border = when {
+            accent -> BorderStroke(1.dp, BiliPink.copy(alpha = 0.7f))
+            cyanAccent -> BorderStroke(1.dp, BiliCyan.copy(alpha = 0.65f))
+            else -> null
+        },
+        modifier = Modifier
+            .height(32.dp)
+            .clip(RoundedCornerShape(999.dp))
+            .clickable(onClick = onClick)
+    ) {
+        Box(
+            modifier = Modifier.padding(horizontal = 11.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = text,
+                color = fg,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
+private fun MeterHudRow(
+    icon: @Composable () -> Unit,
+    label: String,
+    fraction: Float,
+    accent: Color
+) {
+    val animated by animateFloatAsState(
+        targetValue = fraction.coerceIn(0f, 1f),
+        animationSpec = tween(90),
+        label = "meterFrac"
+    )
+    Row(
+        modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        icon()
+        Text(text = label, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+        LinearProgressIndicator(
+            progress = { animated },
+            modifier = Modifier
+                .width(108.dp)
+                .height(5.dp)
+                .clip(RoundedCornerShape(3.dp)),
+            color = accent,
+            trackColor = Color(0x38FFFFFF)
+        )
+        Text(
+            text = "${(animated * 100).roundToInt()}%",
+            color = Color.White.copy(alpha = 0.9f),
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold
+        )
+    }
+}
+
+private fun formatTime(seconds: Double): String {
+    if (!seconds.isFinite() || seconds <= 0.0) return "00:00"
+    val total = seconds.toLong()
+    val h = total / 3600
+    val m = (total % 3600) / 60
+    val s = total % 60
+    return if (h > 0) {
+        String.format(Locale.US, "%d:%02d:%02d", h, m, s)
+    } else {
+        String.format(Locale.US, "%02d:%02d", m, s)
+    }
+}

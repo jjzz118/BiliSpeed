@@ -23,7 +23,6 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -37,12 +36,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -65,24 +62,19 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -102,7 +94,6 @@ import com.bilispeed.app.ui.theme.BiliPink
 import com.bilispeed.app.ui.theme.LocalBiliColors
 import com.bilispeed.app.update.ReleaseInfo
 import com.bilispeed.app.web.MediaPlaybackState
-import kotlinx.coroutines.delay
 import java.io.File
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -168,10 +159,19 @@ fun BiliSpeedScreen(
     onToggleLongPressBoost: (Boolean) -> Unit,
     onBoostSpeedChange: (Float) -> Unit,
     onSeekDelta: (Float) -> Unit,
+    onSeekTo: (Double) -> Unit,
+    onTogglePlay: () -> Unit,
+    onExitFullscreen: () -> Unit,
+    onLongPressBoostOverride: (Boolean) -> Unit,
+    onToggleDanmaku: (Boolean) -> Unit,
+    onSelectQuality: (Int) -> Unit,
+    getBrightness: () -> Float,
+    setBrightness: (Float) -> Unit,
+    getVolume: () -> Float,
+    setVolume: (Float) -> Unit,
     onToggleImmersiveMode: () -> Unit,
     onToggleDesktopMode: () -> Unit,
     onThemeModeChange: (Int) -> Unit,
-    onFullscreenBadgeModeChange: (Int) -> Unit,
     onToggleLockSpeed: (Boolean) -> Unit,
     onToggleBlockAppPrompts: (Boolean) -> Unit,
     onTogglePreservePitch: (Boolean) -> Unit,
@@ -195,7 +195,6 @@ fun BiliSpeedScreen(
     var showUrlDialog by remember { mutableStateOf(false) }
     var showSpeedSheet by remember { mutableStateOf(false) }
     var showSettingsSheet by remember { mutableStateOf(false) }
-    var fullscreenMenuExpanded by remember { mutableStateOf(false) }
 
     Box(
         modifier = Modifier
@@ -361,7 +360,7 @@ fun BiliSpeedScreen(
             }
         }
 
-        // Fullscreen HTML5 video container + draggable, edge-safe speed capsule
+        // Custom Native Fullscreen Player (completely replaces Bilibili's desktop fullscreen UI)
         if (uiState.isFullscreen && uiState.fullscreenView != null) {
             Box(
                 modifier = Modifier
@@ -394,22 +393,26 @@ fun BiliSpeedScreen(
                     modifier = Modifier.fillMaxSize()
                 )
 
-                if (uiState.fullscreenBadgeMode != SpeedPrefs.BADGE_HIDDEN) {
-                    FullscreenSpeedOverlay(
-                        targetSpeed = uiState.targetSpeed,
-                        boostSpeed = uiState.boostSpeed,
-                        longPressBoostEnabled = uiState.longPressBoostEnabled,
-                        autoDim = uiState.fullscreenBadgeMode == SpeedPrefs.BADGE_AUTO_EDGE,
-                        expanded = fullscreenMenuExpanded,
-                        onExpandedChange = { fullscreenMenuExpanded = it },
-                        onSelectSpeed = onSelectSpeed,
-                        onOpenSpeedSheet = {
-                            fullscreenMenuExpanded = false
-                            showSpeedSheet = true
-                        },
-                        onSeekDelta = onSeekDelta
-                    )
-                }
+                CustomFullscreenPlayerOverlay(
+                    title = uiState.pageTitle,
+                    mediaState = uiState.mediaState,
+                    targetSpeed = uiState.targetSpeed,
+                    boostSpeed = uiState.boostSpeed,
+                    longPressBoostEnabled = uiState.longPressBoostEnabled,
+                    getBrightness = getBrightness,
+                    setBrightness = setBrightness,
+                    getVolume = getVolume,
+                    setVolume = setVolume,
+                    onExitFullscreen = onExitFullscreen,
+                    onTogglePlay = onTogglePlay,
+                    onSeekDelta = onSeekDelta,
+                    onSeekTo = onSeekTo,
+                    onSelectSpeed = onSelectSpeed,
+                    onSelectBoostSpeed = onBoostSpeedChange,
+                    onLongPressBoostChange = onLongPressBoostOverride,
+                    onToggleDanmaku = onToggleDanmaku,
+                    onSelectQuality = onSelectQuality
+                )
             }
         }
     }
@@ -451,7 +454,6 @@ fun BiliSpeedScreen(
                     onReload()
                 },
                 onThemeModeChange = onThemeModeChange,
-                onFullscreenBadgeModeChange = onFullscreenBadgeModeChange,
                 onToggleDesktopMode = onToggleDesktopMode,
                 onToggleLockSpeed = onToggleLockSpeed,
                 onToggleLongPressBoost = onToggleLongPressBoost,
@@ -698,268 +700,6 @@ private fun BottomCinemaDock(
 }
 
 @Composable
-private fun FullscreenSpeedOverlay(
-    targetSpeed: Float,
-    boostSpeed: Float,
-    longPressBoostEnabled: Boolean,
-    autoDim: Boolean,
-    expanded: Boolean,
-    onExpandedChange: (Boolean) -> Unit,
-    onSelectSpeed: (Float) -> Unit,
-    onOpenSpeedSheet: () -> Unit,
-    onSeekDelta: (Float) -> Unit,
-    onExitFullscreen: (() -> Unit)? = null
-) {
-    var dimmed by remember(autoDim) { mutableStateOf(false) }
-    var offsetX by remember { mutableFloatStateOf(0f) }
-    var offsetY by remember { mutableFloatStateOf(0f) }
-
-    LaunchedEffect(autoDim, expanded, targetSpeed) {
-        if (!autoDim || expanded) {
-            dimmed = false
-        } else {
-            dimmed = false
-            delay(2500)
-            dimmed = true
-        }
-    }
-
-    val pillAlpha by animateFloatAsState(
-        targetValue = if (dimmed && !expanded) 0.42f else 0.95f,
-        animationSpec = tween(280, easing = FastOutSlowInEasing),
-        label = "fullscreenPillAlpha"
-    )
-
-    Box(modifier = Modifier.fillMaxSize()) {
-        // Collapsed draggable translucent speed capsule
-        AnimatedVisibility(
-            visible = !expanded,
-            enter = fadeIn(tween(180)) + scaleIn(initialScale = 0.9f, animationSpec = tween(180)),
-            exit = fadeOut(tween(120)) + scaleOut(targetScale = 0.9f, animationSpec = tween(120)),
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .padding(top = 14.dp, end = 44.dp)
-                .offset { IntOffset(offsetX.roundToInt(), offsetY.roundToInt()) }
-        ) {
-            Surface(
-                shape = RoundedCornerShape(999.dp),
-                color = Color(0x8A11141C),
-                border = BorderStroke(1.dp, BiliPink.copy(alpha = 0.55f)),
-                modifier = Modifier
-                    .alpha(pillAlpha)
-                    .pointerInput(Unit) {
-                        detectDragGestures { change, dragAmount ->
-                            change.consume()
-                            offsetX += dragAmount.x
-                            offsetY += dragAmount.y
-                        }
-                    }
-                    .clip(RoundedCornerShape(999.dp))
-                    .bounceClickable { onExpandedChange(true) }
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    BoltIcon(color = BiliPink, size = 12.dp)
-                    AnimatedSpeedLabel(
-                        text = formatSpeed(targetSpeed),
-                        color = Color.White,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-            }
-        }
-
-        // Full-screen dim backdrop + spring-scaled centered speed card (tap anywhere outside to close)
-        AnimatedVisibility(
-            visible = expanded,
-            enter = fadeIn(tween(180, easing = FastOutSlowInEasing)),
-            exit = fadeOut(tween(150, easing = FastOutSlowInEasing))
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.42f))
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = { onExpandedChange(false) }
-                    ),
-                contentAlignment = Alignment.Center
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = Color(0xF0151822),
-                    border = BorderStroke(1.dp, Color(0x2EFFFFFF)),
-                    modifier = Modifier
-                        .animateEnterExit(
-                            enter = scaleIn(
-                                initialScale = 0.92f,
-                                animationSpec = spring(dampingRatio = 0.78f, stiffness = 520f)
-                            ),
-                            exit = scaleOut(targetScale = 0.94f, animationSpec = tween(140))
-                        )
-                        .padding(horizontal = 24.dp, vertical = 16.dp)
-                        .widthIn(min = 300.dp, max = 440.dp)
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            onClick = {}
-                        )
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                BoltIcon(color = BiliPink, size = 15.dp)
-                                AnimatedSpeedLabel(
-                                    text = "倍速控制 · ${formatSpeed(targetSpeed)}",
-                                    color = Color.White,
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                if (onExitFullscreen != null) {
-                                    Surface(
-                                        shape = RoundedCornerShape(10.dp),
-                                        color = Color(0x26FFFFFF),
-                                        modifier = Modifier
-                                            .height(34.dp)
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .bounceClickable(onClick = onExitFullscreen)
-                                    ) {
-                                        Box(
-                                            modifier = Modifier.padding(horizontal = 12.dp),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Text("退出全屏", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                                        }
-                                    }
-                                }
-                                Surface(
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = BiliPink,
-                                    modifier = Modifier
-                                        .height(34.dp)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .bounceClickable { onExpandedChange(false) }
-                                ) {
-                                    Box(
-                                        modifier = Modifier.padding(horizontal = 14.dp),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text("关闭", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                                    }
-                                }
-                            }
-                        }
-
-                        val rows = SpeedPrefs.PRESET_SPEEDS.chunked(4)
-                        rows.forEach { rowSpeeds ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                rowSpeeds.forEach { speed ->
-                                    val selected = kotlin.math.abs(targetSpeed - speed) < 0.03f
-                                    val chipBg by animateColorAsState(
-                                        targetValue = if (selected) BiliPink else Color(0x1FFFFFFF),
-                                        animationSpec = tween(180),
-                                        label = "fsSpeedBg"
-                                    )
-                                    Surface(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .height(38.dp)
-                                            .clip(RoundedCornerShape(11.dp))
-                                            .bounceClickable { onSelectSpeed(speed) },
-                                        color = chipBg,
-                                        shape = RoundedCornerShape(11.dp)
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Text(
-                                                text = formatSpeed(speed),
-                                                color = Color.White,
-                                                fontSize = 13.sp,
-                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            DarkOverlayActionButton(
-                                label = "快退 10s",
-                                onClick = { onSeekDelta(-10f) },
-                                modifier = Modifier.weight(1f)
-                            )
-                            DarkOverlayActionButton(
-                                label = "快进 10s",
-                                onClick = { onSeekDelta(10f) },
-                                modifier = Modifier.weight(1f)
-                            )
-                            DarkOverlayActionButton(
-                                label = if (longPressBoostEnabled) "长按 ${formatSpeed(boostSpeed)}" else "长按已关",
-                                accent = longPressBoostEnabled,
-                                onClick = onOpenSpeedSheet,
-                                modifier = Modifier.weight(1.25f)
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun DarkOverlayActionButton(
-    label: String,
-    accent: Boolean = false,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Surface(
-        modifier = modifier
-            .height(36.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .bounceClickable(onClick = onClick),
-        color = if (accent) BiliCyan.copy(alpha = 0.24f) else Color(0x22FFFFFF),
-        border = if (accent) BorderStroke(1.dp, BiliCyan.copy(alpha = 0.7f)) else null,
-        shape = RoundedCornerShape(10.dp)
-    ) {
-        Box(contentAlignment = Alignment.Center) {
-            Text(
-                text = label,
-                color = if (accent) BiliCyan else Color.White,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-    }
-}
-
-@Composable
 private fun SpeedControlSheetContent(
     uiState: PlayerUiState,
     onSelectSpeed: (Float) -> Unit,
@@ -1143,7 +883,6 @@ private fun SettingsSheetContent(
     uiState: PlayerUiState,
     onReload: () -> Unit,
     onThemeModeChange: (Int) -> Unit,
-    onFullscreenBadgeModeChange: (Int) -> Unit,
     onToggleDesktopMode: () -> Unit,
     onToggleLockSpeed: (Boolean) -> Unit,
     onToggleLongPressBoost: (Boolean) -> Unit,
@@ -1246,7 +985,7 @@ private fun SettingsSheetContent(
             }
         }
 
-        // Card 2: Appearance Theme & Fullscreen Badge Visibility
+        // Card 2: Appearance Theme
         SheetCard {
             Text("外观主题", color = colors.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
             Row(
@@ -1269,33 +1008,6 @@ private fun SettingsSheetContent(
                     label = "深色",
                     selected = uiState.themeMode == SpeedPrefs.THEME_DARK,
                     onClick = { onThemeModeChange(SpeedPrefs.THEME_DARK) },
-                    modifier = Modifier.weight(1f)
-                )
-            }
-
-            HorizontalDivider(color = colors.borderSubtle, thickness = 0.5.dp)
-
-            Text("全屏倍速浮标（可自由拖动）", color = colors.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                SegmentedModeButton(
-                    label = "自动淡化",
-                    selected = uiState.fullscreenBadgeMode == SpeedPrefs.BADGE_AUTO_EDGE,
-                    onClick = { onFullscreenBadgeModeChange(SpeedPrefs.BADGE_AUTO_EDGE) },
-                    modifier = Modifier.weight(1f)
-                )
-                SegmentedModeButton(
-                    label = "常驻高亮",
-                    selected = uiState.fullscreenBadgeMode == SpeedPrefs.BADGE_ALWAYS,
-                    onClick = { onFullscreenBadgeModeChange(SpeedPrefs.BADGE_ALWAYS) },
-                    modifier = Modifier.weight(1f)
-                )
-                SegmentedModeButton(
-                    label = "完全隐藏",
-                    selected = uiState.fullscreenBadgeMode == SpeedPrefs.BADGE_HIDDEN,
-                    onClick = { onFullscreenBadgeModeChange(SpeedPrefs.BADGE_HIDDEN) },
                     modifier = Modifier.weight(1f)
                 )
             }

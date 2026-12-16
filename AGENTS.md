@@ -15,6 +15,9 @@ Development and architecture notes for contributors and AI coding assistants wor
 - `MainActivity.kt`
   - Owns a single `WebView` instance across configuration changes (`configChanges` prevents video reload during fullscreen/rotation).
   - Handles `ACTION_SEND` / `ACTION_VIEW` intents, clipboard Bilibili link detection (`onWindowFocusChanged`), HTML5 fullscreen (`onShowCustomView` / `onHideCustomView`), and in-app update lifecycle.
+- `ui/FullscreenPlayerOverlay.kt`
+  - Custom native Jetpack Compose fullscreen player that completely replaces Bilibili's desktop web fullscreen controls (hidden via `html.bilispeed-custom-fs` / `:fullscreen` CSS while keeping `<video>` and danmaku visible).
+  - Handles native single-tap, double-tap play/pause, long-press custom speed boost, horizontal seek scrubbing, left-side brightness, right-side volume, screen lock, danmaku toggle, and Bilibili quality switching.
 - `web/SpeedScriptInjector.kt`
   - Recursively locates `<video>` / `<audio>` across `document`, open `shadowRoot`s, and same-origin `iframe`s.
   - Enforces target `playbackRate` and `preservesPitch` via media events, a 500ms guard interval, and a 350ms-throttled `MutationObserver` (keep throttling enabled to avoid jank during dense danmaku).

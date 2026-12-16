@@ -5,7 +5,9 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
+import android.media.AudioManager
 import android.os.Bundle
+import android.provider.Settings
 import android.view.View
 import android.view.WindowManager
 import android.webkit.CookieManager
@@ -143,6 +145,28 @@ class MainActivity : ComponentActivity() {
                     onSeekDelta = { delta ->
                         webView.evaluateJavascript(SpeedScriptInjector.buildSeekScript(delta), null)
                     },
+                    onSeekTo = { seconds ->
+                        webView.evaluateJavascript(SpeedScriptInjector.buildSetTimeScript(seconds), null)
+                    },
+                    onTogglePlay = {
+                        webView.evaluateJavascript(SpeedScriptInjector.buildTogglePlayScript(), null)
+                    },
+                    onExitFullscreen = {
+                        exitFullscreen()
+                    },
+                    onLongPressBoostOverride = { active ->
+                        webView.evaluateJavascript(SpeedScriptInjector.buildSetBoostOverrideScript(active), null)
+                    },
+                    onToggleDanmaku = { visible ->
+                        webView.evaluateJavascript(SpeedScriptInjector.buildSetDanmakuVisibleScript(visible), null)
+                    },
+                    onSelectQuality = { index ->
+                        webView.evaluateJavascript(SpeedScriptInjector.buildSelectQualityScript(index), null)
+                    },
+                    getBrightness = { readCurrentBrightness() },
+                    setBrightness = { fraction -> applyScreenBrightness(fraction) },
+                    getVolume = { readCurrentMediaVolume() },
+                    setVolume = { fraction -> applyMediaVolume(fraction) },
                     onToggleImmersiveMode = {
                         uiState = uiState.copy(immersiveMode = !uiState.immersiveMode)
                     },
@@ -150,10 +174,6 @@ class MainActivity : ComponentActivity() {
                     onThemeModeChange = { mode ->
                         prefs.themeMode = mode
                         uiState = uiState.copy(themeMode = mode)
-                    },
-                    onFullscreenBadgeModeChange = { mode ->
-                        prefs.fullscreenBadgeMode = mode
-                        uiState = uiState.copy(fullscreenBadgeMode = mode)
                     },
                     onToggleLockSpeed = { enabled ->
                         prefs.lockSpeed = enabled
@@ -402,6 +422,7 @@ class MainActivity : ComponentActivity() {
                     )
                     requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
                     hideSystemBars()
+                    webView.evaluateJavascript(SpeedScriptInjector.buildSetNativeFsModeScript(true), null)
                 }
 
                 override fun onHideCustomView() {
@@ -419,8 +440,44 @@ class MainActivity : ComponentActivity() {
             fullscreenView = null
         )
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        // Restore system brightness management when leaving fullscreen player
+        window.attributes = window.attributes.apply {
+            screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+        }
         showSystemBars()
+        webView.evaluateJavascript(SpeedScriptInjector.buildSetNativeFsModeScript(false), null)
         cb?.onCustomViewHidden()
+    }
+
+    private fun readCurrentBrightness(): Float {
+        val current = window.attributes.screenBrightness
+        if (current in 0f..1f) return current
+        return try {
+            val sys = Settings.System.getInt(contentResolver, Settings.System.SCREEN_BRIGHTNESS, 128)
+            (sys / 255f).coerceIn(0.05f, 1.0f)
+        } catch (_: Exception) {
+            0.5f
+        }
+    }
+
+    private fun applyScreenBrightness(fraction: Float) {
+        val lp = window.attributes
+        lp.screenBrightness = fraction.coerceIn(0.02f, 1.0f)
+        window.attributes = lp
+    }
+
+    private fun readCurrentMediaVolume(): Float {
+        val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return 0.5f
+        val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+        val cur = am.getStreamVolume(AudioManager.STREAM_MUSIC)
+        return (cur.toFloat() / max.toFloat()).coerceIn(0f, 1f)
+    }
+
+    private fun applyMediaVolume(fraction: Float) {
+        val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+        val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+        val target = (fraction.coerceIn(0f, 1f) * max).toInt()
+        am.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
     }
 
     private fun hideSystemBars() {

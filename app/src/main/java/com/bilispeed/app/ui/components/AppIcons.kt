@@ -4,6 +4,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -13,6 +14,9 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 
 @Composable
 fun BackIcon(color: Color, size: Dp = 18.dp, modifier: Modifier = Modifier) {
@@ -163,5 +167,129 @@ fun CloseIcon(color: Color, size: Dp = 15.dp, modifier: Modifier = Modifier) {
         val m = w * 0.24f
         drawLine(color, Offset(m, m), Offset(w - m, w - m), strokeWidth = sw, cap = StrokeCap.Round)
         drawLine(color, Offset(w - m, m), Offset(m, w - m), strokeWidth = sw, cap = StrokeCap.Round)
+    }
+}
+
+@Composable
+fun PlayIcon(color: Color, size: Dp = 20.dp, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val path = Path().apply {
+            moveTo(w * 0.28f, h * 0.18f)
+            lineTo(w * 0.82f, h * 0.50f)
+            lineTo(w * 0.28f, h * 0.82f)
+            close()
+        }
+        drawPath(path, color = color)
+    }
+}
+
+@Composable
+fun PauseIcon(color: Color, size: Dp = 20.dp, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        drawRoundRect(
+            color = color,
+            topLeft = Offset(w * 0.24f, h * 0.20f),
+            size = Size(w * 0.18f, h * 0.60f),
+            cornerRadius = CornerRadius(w * 0.06f, w * 0.06f)
+        )
+        drawRoundRect(
+            color = color,
+            topLeft = Offset(w * 0.58f, h * 0.20f),
+            size = Size(w * 0.18f, h * 0.60f),
+            cornerRadius = CornerRadius(w * 0.06f, w * 0.06f)
+        )
+    }
+}
+
+@Composable
+fun LockIcon(color: Color, locked: Boolean, size: Dp = 18.dp, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val stroke = Stroke(width = w * 0.10f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        drawRoundRect(
+            color = color,
+            topLeft = Offset(w * 0.22f, h * 0.46f),
+            size = Size(w * 0.56f, h * 0.40f),
+            cornerRadius = CornerRadius(w * 0.10f, w * 0.10f),
+            style = stroke
+        )
+        val shackle = Path().apply {
+            if (locked) {
+                moveTo(w * 0.34f, h * 0.46f)
+                lineTo(w * 0.34f, h * 0.32f)
+                cubicTo(w * 0.34f, h * 0.16f, w * 0.66f, h * 0.16f, w * 0.66f, h * 0.32f)
+                lineTo(w * 0.66f, h * 0.46f)
+            } else {
+                moveTo(w * 0.34f, h * 0.46f)
+                lineTo(w * 0.34f, h * 0.28f)
+                cubicTo(w * 0.34f, h * 0.13f, w * 0.66f, h * 0.13f, w * 0.66f, h * 0.28f)
+            }
+        }
+        drawPath(shackle, color = color, style = stroke)
+    }
+}
+
+@Composable
+fun SunIcon(color: Color, size: Dp = 18.dp, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier.size(size)) {
+        val cx = this.size.width / 2f
+        val cy = this.size.height / 2f
+        val r = this.size.width * 0.20f
+        val sw = this.size.width * 0.095f
+        drawCircle(color = color, radius = r, center = Offset(cx, cy), style = Stroke(width = sw))
+        for (i in 0 until 8) {
+            val angle = i * (PI / 4.0)
+            val r1 = this.size.width * 0.33f
+            val r2 = this.size.width * 0.43f
+            drawLine(
+                color = color,
+                start = Offset(cx + (r1 * cos(angle)).toFloat(), cy + (r1 * sin(angle)).toFloat()),
+                end = Offset(cx + (r2 * cos(angle)).toFloat(), cy + (r2 * sin(angle)).toFloat()),
+                strokeWidth = sw,
+                cap = StrokeCap.Round
+            )
+        }
+    }
+}
+
+@Composable
+fun VolumeIcon(color: Color, size: Dp = 18.dp, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val speaker = Path().apply {
+            moveTo(w * 0.16f, h * 0.38f)
+            lineTo(w * 0.34f, h * 0.38f)
+            lineTo(w * 0.56f, h * 0.20f)
+            lineTo(w * 0.56f, h * 0.80f)
+            lineTo(w * 0.34f, h * 0.62f)
+            lineTo(w * 0.16f, h * 0.62f)
+            close()
+        }
+        drawPath(speaker, color = color)
+        val sw = w * 0.09f
+        drawArc(
+            color = color,
+            startAngle = -45f,
+            sweepAngle = 90f,
+            useCenter = false,
+            topLeft = Offset(w * 0.54f, h * 0.30f),
+            size = Size(w * 0.22f, h * 0.40f),
+            style = Stroke(width = sw, cap = StrokeCap.Round)
+        )
+        drawArc(
+            color = color,
+            startAngle = -50f,
+            sweepAngle = 100f,
+            useCenter = false,
+            topLeft = Offset(w * 0.60f, h * 0.20f),
+            size = Size(w * 0.30f, h * 0.60f),
+            style = Stroke(width = sw, cap = StrokeCap.Round)
+        )
     }
 }
