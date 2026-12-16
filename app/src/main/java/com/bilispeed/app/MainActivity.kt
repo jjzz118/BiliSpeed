@@ -85,6 +85,7 @@ class MainActivity : ComponentActivity() {
                 override fun handleOnBackPressed() {
                     when {
                         uiState.isFullscreen -> exitFullscreen()
+                        uiState.immersiveMode -> uiState = uiState.copy(immersiveMode = false)
                         webView.canGoBack() -> webView.goBack()
                         else -> {
                             isEnabled = false
@@ -130,6 +131,12 @@ class MainActivity : ComponentActivity() {
                     onBoostSpeedChange = { speed -> updateBoostSpeed(speed) },
                     onSeekDelta = { delta ->
                         webView.evaluateJavascript(SpeedScriptInjector.buildSeekScript(delta), null)
+                    },
+                    onRequestFullscreen = {
+                        webView.evaluateJavascript(SpeedScriptInjector.buildRequestFullscreenScript(), null)
+                    },
+                    onToggleImmersiveMode = {
+                        uiState = uiState.copy(immersiveMode = !uiState.immersiveMode)
                     },
                     onToggleDesktopMode = { toggleDesktopMode() },
                     onToggleLockSpeed = { enabled ->
@@ -281,6 +288,14 @@ class MainActivity : ComponentActivity() {
     private fun createConfiguredWebView(): WebView {
         return WebView(this).apply {
             val webViewInstance = this
+            // Suppress Android WebView's native long-press selection / popup menu on video areas
+            // while still allowing long-press paste inside editable text fields.
+            isHapticFeedbackEnabled = false
+            setOnLongClickListener { view ->
+                val hit = (view as? WebView)?.hitTestResult
+                val isEditable = hit?.type == WebView.HitTestResult.EDIT_TEXT_TYPE
+                !isEditable
+            }
             settings.apply {
                 javaScriptEnabled = true
                 domStorageEnabled = true

@@ -5,8 +5,11 @@ import android.view.ViewGroup
 import android.webkit.WebView
 import android.widget.FrameLayout
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -32,8 +35,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
@@ -43,6 +48,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -51,6 +57,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -59,11 +66,25 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.bilispeed.app.BuildConfig
 import com.bilispeed.app.data.SpeedPrefs
+import com.bilispeed.app.ui.components.BackIcon
+import com.bilispeed.app.ui.components.BoltIcon
+import com.bilispeed.app.ui.components.CloseIcon
+import com.bilispeed.app.ui.components.FullscreenIcon
+import com.bilispeed.app.ui.components.HomeIcon
+import com.bilispeed.app.ui.components.ImmersiveIcon
+import com.bilispeed.app.ui.components.RefreshIcon
+import com.bilispeed.app.ui.components.SearchIcon
+import com.bilispeed.app.ui.components.SlidersIcon
+import com.bilispeed.app.ui.components.UserIcon
 import com.bilispeed.app.ui.theme.ActiveGreen
 import com.bilispeed.app.ui.theme.BiliCyan
+import com.bilispeed.app.ui.theme.BiliCyanSoft
 import com.bilispeed.app.ui.theme.BiliPink
+import com.bilispeed.app.ui.theme.BiliPinkSoft
+import com.bilispeed.app.ui.theme.BorderSubtle
 import com.bilispeed.app.ui.theme.SurfaceCard
 import com.bilispeed.app.ui.theme.SurfaceDark
+import com.bilispeed.app.ui.theme.SurfaceDeep
 import com.bilispeed.app.ui.theme.SurfaceElevated
 import com.bilispeed.app.ui.theme.TextPrimary
 import com.bilispeed.app.ui.theme.TextSecondary
@@ -114,9 +135,11 @@ data class PlayerUiState(
     val isLoggedIn: Boolean = false,
     val clipboardHintUrl: String? = null,
     val isFullscreen: Boolean = false,
-    val fullscreenView: View? = null
+    val fullscreenView: View? = null,
+    val immersiveMode: Boolean = false
 )
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BiliSpeedScreen(
     uiState: PlayerUiState,
@@ -130,6 +153,8 @@ fun BiliSpeedScreen(
     onToggleLongPressBoost: (Boolean) -> Unit,
     onBoostSpeedChange: (Float) -> Unit,
     onSeekDelta: (Float) -> Unit,
+    onRequestFullscreen: () -> Unit,
+    onToggleImmersiveMode: () -> Unit,
     onToggleDesktopMode: () -> Unit,
     onToggleLockSpeed: (Boolean) -> Unit,
     onToggleBlockAppPrompts: (Boolean) -> Unit,
@@ -151,48 +176,46 @@ fun BiliSpeedScreen(
     onLogout: () -> Unit
 ) {
     var showUrlDialog by remember { mutableStateOf(false) }
-    var showSettingsDialog by remember { mutableStateOf(false) }
-    var showAccountDialog by remember { mutableStateOf(false) }
-    var showBoostPickerDialog by remember { mutableStateOf(false) }
-    var showFineSlider by remember { mutableStateOf(false) }
+    var showSpeedSheet by remember { mutableStateOf(false) }
+    var showSettingsSheet by remember { mutableStateOf(false) }
     var fullscreenMenuExpanded by remember { mutableStateOf(false) }
-
-    val effectiveSpeed = uiState.targetSpeed
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(SurfaceDark)
+            .background(SurfaceDeep)
     ) {
-        // Main non-fullscreen layout (kept mounted so WebView stays alive)
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
                 .navigationBarsPadding()
         ) {
-            // Top compact toolbar
-            TopToolbar(
-                title = uiState.pageTitle.ifBlank { uiState.currentUrl },
-                canGoBack = uiState.canGoBack,
-                desktopMode = uiState.desktopMode,
-                isLoggedIn = uiState.isLoggedIn,
-                onBack = onNavigateBack,
-                onHome = onNavigateHome,
-                onReload = onReload,
-                onOpenUrlDialog = { showUrlDialog = true },
-                onToggleDesktopMode = onToggleDesktopMode,
-                onClickLogin = {
-                    if (uiState.isLoggedIn) {
-                        showAccountDialog = true
-                    } else {
-                        onOpenLogin()
-                    }
-                },
-                onOpenSettings = { showSettingsDialog = true }
-            )
+            // Sleek minimalist top bar (collapses smoothly in Immersive Mode)
+            AnimatedVisibility(
+                visible = !uiState.immersiveMode,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut()
+            ) {
+                TopCinemaBar(
+                    title = uiState.pageTitle.ifBlank { uiState.currentUrl },
+                    canGoBack = uiState.canGoBack,
+                    isLoggedIn = uiState.isLoggedIn,
+                    onBack = onNavigateBack,
+                    onHome = onNavigateHome,
+                    onOpenUrlDialog = { showUrlDialog = true },
+                    onClickAccount = {
+                        if (uiState.isLoggedIn) {
+                            showSettingsSheet = true
+                        } else {
+                            onOpenLogin()
+                        }
+                    },
+                    onOpenSettings = { showSettingsSheet = true }
+                )
+            }
 
-            // Thin page loading bar
+            // Ultra-thin glowing load progress indicator
             if (uiState.loadProgress in 1..99) {
                 LinearProgressIndicator(
                     progress = { uiState.loadProgress / 100f },
@@ -200,18 +223,18 @@ fun BiliSpeedScreen(
                         .fillMaxWidth()
                         .height(2.dp),
                     color = BiliPink,
-                    trackColor = SurfaceElevated
+                    trackColor = SurfaceCard
                 )
             }
 
-            // Clipboard Bilibili link suggestion banner
+            // Clipboard Bilibili link smart banner
             AnimatedVisibility(
-                visible = uiState.clipboardHintUrl != null,
-                enter = fadeIn(),
-                exit = fadeOut()
+                visible = uiState.clipboardHintUrl != null && !uiState.immersiveMode,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut()
             ) {
                 uiState.clipboardHintUrl?.let { hintUrl ->
-                    ClipboardBanner(
+                    ClipboardSuggestionBanner(
                         url = hintUrl,
                         speed = uiState.targetSpeed,
                         onPlay = onAcceptClipboardUrl,
@@ -220,7 +243,7 @@ fun BiliSpeedScreen(
                 }
             }
 
-            // WebView container
+            // Main WebView viewport
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -233,24 +256,74 @@ fun BiliSpeedScreen(
                     },
                     modifier = Modifier.fillMaxSize()
                 )
+
+                // Subtle floating edge pill in Immersive Mode (tap to restore chrome or tune speed)
+                if (uiState.immersiveMode && !uiState.isFullscreen) {
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(end = 14.dp, bottom = 14.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = SurfaceDeep.copy(alpha = 0.62f),
+                            border = BorderStroke(1.dp, BiliPink.copy(alpha = 0.45f)),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable { showSpeedSheet = true }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                BoltIcon(color = BiliPink, size = 13.dp)
+                                Text(
+                                    text = formatSpeed(uiState.targetSpeed),
+                                    color = TextPrimary.copy(alpha = 0.92f),
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+
+                        Surface(
+                            shape = CircleShape,
+                            color = SurfaceDeep.copy(alpha = 0.62f),
+                            border = BorderStroke(1.dp, BorderSubtle),
+                            modifier = Modifier
+                                .size(32.dp)
+                                .clip(CircleShape)
+                                .clickable(onClick = onToggleImmersiveMode)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                SlidersIcon(color = TextPrimary.copy(alpha = 0.85f), size = 15.dp)
+                            }
+                        }
+                    }
+                }
             }
 
-            // Bottom quick speed control dock
-            SpeedControlDock(
-                targetSpeed = uiState.targetSpeed,
-                effectiveSpeed = effectiveSpeed,
-                boostSpeed = uiState.boostSpeed,
-                longPressBoostEnabled = uiState.longPressBoostEnabled,
-                mediaState = uiState.mediaState,
-                showFineSlider = showFineSlider,
-                onToggleFineSlider = { showFineSlider = !showFineSlider },
-                onSelectSpeed = onSelectSpeed,
-                onOpenBoostPicker = { showBoostPickerDialog = true },
-                onSeekDelta = onSeekDelta
-            )
+            // Sleek single-row bottom cinema dock (collapses smoothly in Immersive Mode)
+            AnimatedVisibility(
+                visible = !uiState.immersiveMode,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut()
+            ) {
+                BottomCinemaDock(
+                    targetSpeed = uiState.targetSpeed,
+                    mediaState = uiState.mediaState,
+                    onSelectSpeed = onSelectSpeed,
+                    onOpenSpeedSheet = { showSpeedSheet = true },
+                    onRequestFullscreen = onRequestFullscreen,
+                    onEnterImmersive = onToggleImmersiveMode
+                )
+            }
         }
 
-        // Fullscreen video container + unobtrusive floating speed overlay
+        // Fullscreen HTML5 video container + minimalist floating speed capsule
         if (uiState.isFullscreen && uiState.fullscreenView != null) {
             Box(
                 modifier = Modifier
@@ -284,20 +357,74 @@ fun BiliSpeedScreen(
                 )
 
                 FullscreenSpeedOverlay(
-                    effectiveSpeed = effectiveSpeed,
                     targetSpeed = uiState.targetSpeed,
                     boostSpeed = uiState.boostSpeed,
                     longPressBoostEnabled = uiState.longPressBoostEnabled,
                     expanded = fullscreenMenuExpanded,
                     onExpandedChange = { fullscreenMenuExpanded = it },
                     onSelectSpeed = onSelectSpeed,
-                    onOpenBoostPicker = { showBoostPickerDialog = true },
+                    onOpenSpeedSheet = {
+                        fullscreenMenuExpanded = false
+                        showSpeedSheet = true
+                    },
                     onSeekDelta = onSeekDelta,
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(top = 14.dp, end = 16.dp)
+                        .padding(top = 14.dp, end = 18.dp)
                 )
             }
+        }
+    }
+
+    if (showSpeedSheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showSpeedSheet = false },
+            sheetState = sheetState,
+            containerColor = SurfaceDark,
+            scrimColor = Color.Black.copy(alpha = 0.55f)
+        ) {
+            SpeedControlSheetContent(
+                uiState = uiState,
+                onSelectSpeed = onSelectSpeed,
+                onToggleLongPressBoost = onToggleLongPressBoost,
+                onBoostSpeedChange = onBoostSpeedChange,
+                onSeekDelta = onSeekDelta
+            )
+        }
+    }
+
+    if (showSettingsSheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showSettingsSheet = false },
+            sheetState = sheetState,
+            containerColor = SurfaceDark,
+            scrimColor = Color.Black.copy(alpha = 0.55f)
+        ) {
+            SettingsSheetContent(
+                uiState = uiState,
+                onReload = {
+                    showSettingsSheet = false
+                    onReload()
+                },
+                onToggleDesktopMode = onToggleDesktopMode,
+                onToggleLockSpeed = onToggleLockSpeed,
+                onToggleLongPressBoost = onToggleLongPressBoost,
+                onTogglePreservePitch = onTogglePreservePitch,
+                onToggleBlockAppPrompts = onToggleBlockAppPrompts,
+                onToggleAutoClipboard = onToggleAutoClipboard,
+                onToggleKeepScreenOn = onToggleKeepScreenOn,
+                onUpdateSourceChange = onUpdateSourceChange,
+                onDownloadProxyChange = onDownloadProxyChange,
+                onToggleAutoCheckUpdate = onToggleAutoCheckUpdate,
+                onCheckUpdateNow = onCheckUpdateNow,
+                onOpenLogin = {
+                    showSettingsSheet = false
+                    onOpenLogin()
+                },
+                onLogout = onLogout
+            )
         }
     }
 
@@ -310,54 +437,6 @@ fun BiliSpeedScreen(
                 showUrlDialog = false
                 onLoadInput(text)
             }
-        )
-    }
-
-    if (showSettingsDialog) {
-        SettingsDialog(
-            uiState = uiState,
-            onToggleLockSpeed = onToggleLockSpeed,
-            onToggleLongPressBoost = onToggleLongPressBoost,
-            onTogglePreservePitch = onTogglePreservePitch,
-            onToggleBlockAppPrompts = onToggleBlockAppPrompts,
-            onToggleDesktopMode = onToggleDesktopMode,
-            onToggleAutoClipboard = onToggleAutoClipboard,
-            onToggleKeepScreenOn = onToggleKeepScreenOn,
-            onBoostSpeedChange = onBoostSpeedChange,
-            onUpdateSourceChange = onUpdateSourceChange,
-            onDownloadProxyChange = onDownloadProxyChange,
-            onToggleAutoCheckUpdate = onToggleAutoCheckUpdate,
-            onCheckUpdateNow = onCheckUpdateNow,
-            onOpenLogin = {
-                showSettingsDialog = false
-                onOpenLogin()
-            },
-            onLogout = onLogout,
-            onDismiss = { showSettingsDialog = false }
-        )
-    }
-
-    if (showBoostPickerDialog) {
-        BoostSpeedPickerDialog(
-            boostSpeed = uiState.boostSpeed,
-            enabled = uiState.longPressBoostEnabled,
-            onToggleEnabled = onToggleLongPressBoost,
-            onSelectBoostSpeed = onBoostSpeedChange,
-            onDismiss = { showBoostPickerDialog = false }
-        )
-    }
-
-    if (showAccountDialog) {
-        AccountDialog(
-            onReLogin = {
-                showAccountDialog = false
-                onOpenLogin()
-            },
-            onLogout = {
-                showAccountDialog = false
-                onLogout()
-            },
-            onDismiss = { showAccountDialog = false }
         )
     }
 
@@ -374,364 +453,176 @@ fun BiliSpeedScreen(
 }
 
 @Composable
-private fun TopToolbar(
+private fun TopCinemaBar(
     title: String,
     canGoBack: Boolean,
-    desktopMode: Boolean,
     isLoggedIn: Boolean,
     onBack: () -> Unit,
     onHome: () -> Unit,
-    onReload: () -> Unit,
     onOpenUrlDialog: () -> Unit,
-    onToggleDesktopMode: () -> Unit,
-    onClickLogin: () -> Unit,
+    onClickAccount: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(SurfaceCard)
-            .padding(horizontal = 6.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp)
-    ) {
-        ToolbarIconChip(
-            label = "←",
-            enabled = canGoBack,
-            onClick = onBack
-        )
-        ToolbarIconChip(
-            label = "主页",
-            onClick = onHome
-        )
-
-        // Clickable address / BV / search pill
-        Surface(
-            modifier = Modifier
-                .weight(1f)
-                .height(34.dp)
-                .clip(RoundedCornerShape(17.dp))
-                .clickable(onClick = onOpenUrlDialog),
-            color = SurfaceElevated,
-            shape = RoundedCornerShape(17.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 10.dp),
-                contentAlignment = Alignment.CenterStart
-            ) {
-                Text(
-                    text = title,
-                    color = TextPrimary,
-                    fontSize = 12.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-
-        ToolbarIconChip(
-            label = "↻",
-            onClick = onReload
-        )
-
-        // Login status / quick login button
-        Surface(
-            modifier = Modifier
-                .height(32.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .clickable(onClick = onClickLogin),
-            color = if (isLoggedIn) ActiveGreen.copy(alpha = 0.16f) else BiliPink.copy(alpha = 0.22f),
-            border = BorderStroke(1.dp, if (isLoggedIn) ActiveGreen.copy(alpha = 0.7f) else BiliPink),
-            shape = RoundedCornerShape(8.dp)
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 7.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                if (isLoggedIn) {
-                    Box(
-                        modifier = Modifier
-                            .size(6.dp)
-                            .clip(CircleShape)
-                            .background(ActiveGreen)
-                    )
-                }
-                Text(
-                    text = if (isLoggedIn) "已登" else "登录",
-                    color = if (isLoggedIn) ActiveGreen else BiliPink,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-            }
-        }
-
-        Surface(
-            modifier = Modifier
-                .height(32.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .clickable(onClick = onToggleDesktopMode),
-            color = if (desktopMode) BiliCyan.copy(alpha = 0.22f) else SurfaceElevated,
-            border = if (desktopMode) BorderStroke(1.dp, BiliCyan) else null,
-            shape = RoundedCornerShape(8.dp)
-        ) {
-            Box(
-                modifier = Modifier.padding(horizontal = 7.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = if (desktopMode) "桌面" else "移动",
-                    color = if (desktopMode) BiliCyan else TextSecondary,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Medium
-                )
-            }
-        }
-
-        ToolbarIconChip(
-            label = "设置",
-            onClick = onOpenSettings
-        )
-    }
-}
-
-@Composable
-private fun ToolbarIconChip(
-    label: String,
-    enabled: Boolean = true,
-    onClick: () -> Unit
-) {
-    Surface(
-        modifier = Modifier
-            .height(32.dp)
-            .clip(RoundedCornerShape(8.dp))
-            .clickable(enabled = enabled, onClick = onClick),
-        color = SurfaceElevated,
-        shape = RoundedCornerShape(8.dp)
-    ) {
-        Box(
-            modifier = Modifier.padding(horizontal = 9.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                text = label,
-                color = if (enabled) TextPrimary else TextSecondary.copy(alpha = 0.4f),
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Medium
+            .background(
+                Brush.verticalGradient(listOf(SurfaceDeep, SurfaceDark))
             )
-        }
-    }
-}
-
-@Composable
-private fun ClipboardBanner(
-    url: String,
-    speed: Float,
-    onPlay: () -> Unit,
-    onDismiss: () -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(BiliPink.copy(alpha = 0.16f))
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            .padding(horizontal = 10.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = "检测到剪贴板 B 站链接（${formatSpeed(speed)}）",
-                color = BiliPink,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold
-            )
-            Text(
-                text = url,
-                color = TextSecondary,
-                fontSize = 11.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+        CircleIconButton(enabled = canGoBack, onClick = onBack) {
+            BackIcon(
+                color = if (canGoBack) TextPrimary else TextSecondary.copy(alpha = 0.35f),
+                size = 18.dp
             )
         }
-        Button(
-            onClick = onPlay,
-            colors = ButtonDefaults.buttonColors(containerColor = BiliPink),
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-            modifier = Modifier.height(30.dp)
-        ) {
-            Text("立即播放", fontSize = 12.sp, color = Color.White)
+
+        CircleIconButton(onClick = onHome) {
+            HomeIcon(color = TextPrimary, size = 17.dp)
         }
-        Text(
-            text = "✕",
-            color = TextSecondary,
-            fontSize = 14.sp,
+
+        // Sleek search / address capsule
+        Surface(
             modifier = Modifier
-                .clip(CircleShape)
-                .clickable(onClick = onDismiss)
-                .padding(6.dp)
-        )
+                .weight(1f)
+                .height(36.dp)
+                .clip(RoundedCornerShape(18.dp))
+                .clickable(onClick = onOpenUrlDialog),
+            color = SurfaceCard,
+            border = BorderStroke(1.dp, BorderSubtle),
+            shape = RoundedCornerShape(18.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(7.dp)
+            ) {
+                SearchIcon(color = TextSecondary, size = 14.dp)
+                Text(
+                    text = title.ifBlank { "搜索视频或粘贴 BV 号" },
+                    color = TextPrimary.copy(alpha = 0.92f),
+                    fontSize = 13.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
+        // Account status button (subtle badge dot)
+        Box {
+            CircleIconButton(
+                containerColor = if (isLoggedIn) ActiveGreen.copy(alpha = 0.14f) else BiliPinkSoft,
+                borderColor = if (isLoggedIn) ActiveGreen.copy(alpha = 0.45f) else BiliPink.copy(alpha = 0.6f),
+                onClick = onClickAccount
+            ) {
+                UserIcon(
+                    color = if (isLoggedIn) ActiveGreen else BiliPink,
+                    size = 17.dp
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(2.dp)
+                    .size(7.dp)
+                    .clip(CircleShape)
+                    .background(if (isLoggedIn) ActiveGreen else BiliPink)
+            )
+        }
+
+        CircleIconButton(onClick = onOpenSettings) {
+            SlidersIcon(color = TextPrimary, size = 17.dp)
+        }
     }
 }
 
 @Composable
-private fun SpeedControlDock(
+private fun BottomCinemaDock(
     targetSpeed: Float,
-    effectiveSpeed: Float,
-    boostSpeed: Float,
-    longPressBoostEnabled: Boolean,
     mediaState: MediaPlaybackState,
-    showFineSlider: Boolean,
-    onToggleFineSlider: () -> Unit,
     onSelectSpeed: (Float) -> Unit,
-    onOpenBoostPicker: () -> Unit,
-    onSeekDelta: (Float) -> Unit
+    onOpenSpeedSheet: () -> Unit,
+    onRequestFullscreen: () -> Unit,
+    onEnterImmersive: () -> Unit
 ) {
     Surface(
-        color = SurfaceCard,
-        tonalElevation = 4.dp,
+        color = SurfaceDark,
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 6.dp)
-        ) {
-            // Optional fine-tuning slider panel
-            AnimatedVisibility(visible = showFineSlider) {
-                Column(modifier = Modifier.padding(bottom = 6.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            text = "自定义倍速：${formatSpeed(targetSpeed)}",
-                            color = TextPrimary,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            MiniActionButton("-0.1x") {
-                                onSelectSpeed((targetSpeed - 0.1f).coerceAtLeast(SpeedPrefs.MIN_SPEED))
-                            }
-                            MiniActionButton("+0.1x") {
-                                onSelectSpeed((targetSpeed + 0.1f).coerceAtMost(SpeedPrefs.MAX_SPEED))
-                            }
-                            MiniActionButton("重置 1x") {
-                                onSelectSpeed(1.0f)
-                            }
-                        }
-                    }
-                    Slider(
-                        value = targetSpeed,
-                        onValueChange = { raw ->
-                            val snapped = (raw * 20f).roundToInt() / 20f
-                            onSelectSpeed(snapped)
-                        },
-                        valueRange = 0.5f..8.0f,
-                        colors = SliderDefaults.colors(
-                            thumbColor = BiliPink,
-                            activeTrackColor = BiliPink,
-                            inactiveTrackColor = SurfaceElevated
-                        ),
-                        modifier = Modifier.height(32.dp)
-                    )
-                    if (targetSpeed > 4.0f) {
-                        Text(
-                            text = "提示：部分 Android WebView 在超过 4.0x 时可能自动静音，4.0x 以内有声最稳定",
-                            color = TextSecondary,
-                            fontSize = 11.sp
-                        )
-                    }
-                    HorizontalDivider(
-                        color = SurfaceElevated,
-                        modifier = Modifier.padding(top = 6.dp)
-                    )
-                }
-            }
-
-            // Status + Seek + Hold-to-boost row
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                // Live takeover indicator
-                Box(
-                    modifier = Modifier
-                        .size(8.dp)
-                        .clip(CircleShape)
-                        .background(if (mediaState.hasVideo) ActiveGreen else TextSecondary.copy(alpha = 0.4f))
-                )
-                Text(
-                    text = if (mediaState.hasVideo) {
-                        "已接管 · ${formatSpeed(mediaState.actualSpeed)}"
-                    } else {
-                        "待播 · ${formatSpeed(effectiveSpeed)}"
-                    },
-                    color = if (mediaState.hasVideo) TextPrimary else TextSecondary,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                    modifier = Modifier.weight(1f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-
-                MiniActionButton("-10s") { onSeekDelta(-10f) }
-                MiniActionButton("+10s") { onSeekDelta(10f) }
-
-                // Clickable long-press speed config chip (long-press anywhere on video surface to trigger!)
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = if (longPressBoostEnabled) BiliCyan.copy(alpha = 0.18f) else SurfaceElevated,
-                    border = BorderStroke(
-                        1.dp,
-                        if (longPressBoostEnabled) BiliCyan.copy(alpha = 0.75f) else TextSecondary.copy(alpha = 0.3f)
-                    ),
-                    modifier = Modifier
-                        .height(28.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable(onClick = onOpenBoostPicker)
-                ) {
-                    Box(
-                        modifier = Modifier.padding(horizontal = 9.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = if (longPressBoostEnabled) "长按 ${formatSpeed(boostSpeed)}" else "长按关",
-                            color = if (longPressBoostEnabled) BiliCyan else TextSecondary,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                }
-
-                MiniActionButton(
-                    label = if (showFineSlider) "收起" else "微调",
-                    highlighted = showFineSlider,
-                    onClick = onToggleFineSlider
-                )
-            }
-
-            Spacer(modifier = Modifier.height(6.dp))
-
-            // Horizontal preset speed pills
+        Column {
+            HorizontalDivider(color = BorderSubtle, thickness = 0.5.dp)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                SpeedPrefs.PRESET_SPEEDS.forEach { speed ->
-                    val selected = kotlin.math.abs(targetSpeed - speed) < 0.03f
-                    SpeedChip(
-                        label = formatSpeed(speed),
-                        selected = selected,
-                        onClick = { onSelectSpeed(speed) }
-                    )
+                // Active speed pill (opens Speed & Long-Press bottom sheet)
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (mediaState.hasVideo) BiliPinkSoft else SurfaceCard,
+                    border = BorderStroke(
+                        1.dp,
+                        if (mediaState.hasVideo) BiliPink.copy(alpha = 0.7f) else BorderSubtle
+                    ),
+                    modifier = Modifier
+                        .height(36.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable(onClick = onOpenSpeedSheet)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(if (mediaState.hasVideo) ActiveGreen else TextSecondary.copy(alpha = 0.45f))
+                        )
+                        Text(
+                            text = formatSpeed(if (mediaState.hasVideo) mediaState.actualSpeed else targetSpeed),
+                            color = if (mediaState.hasVideo) BiliPink else TextPrimary,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+
+                // Clean scrollable quick speed selector
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val dockPresets = listOf(1.0f, 1.5f, 2.0f, 2.5f, 3.0f, 3.5f, 4.0f)
+                    dockPresets.forEach { speed ->
+                        val selected = kotlin.math.abs(targetSpeed - speed) < 0.03f
+                        SpeedPill(
+                            label = formatSpeed(speed),
+                            selected = selected,
+                            onClick = { onSelectSpeed(speed) }
+                        )
+                    }
+                }
+
+                // One-tap Fullscreen button
+                CircleIconButton(onClick = onRequestFullscreen) {
+                    FullscreenIcon(color = TextPrimary, size = 16.dp)
+                }
+
+                // One-tap Immersive Chrome Hide button
+                CircleIconButton(onClick = onEnterImmersive) {
+                    ImmersiveIcon(color = TextSecondary, size = 16.dp)
                 }
             }
         }
@@ -740,14 +631,13 @@ private fun SpeedControlDock(
 
 @Composable
 private fun FullscreenSpeedOverlay(
-    effectiveSpeed: Float,
     targetSpeed: Float,
     boostSpeed: Float,
     longPressBoostEnabled: Boolean,
     expanded: Boolean,
     onExpandedChange: (Boolean) -> Unit,
     onSelectSpeed: (Float) -> Unit,
-    onOpenBoostPicker: () -> Unit,
+    onOpenSpeedSheet: () -> Unit,
     onSeekDelta: (Float) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -756,74 +646,60 @@ private fun FullscreenSpeedOverlay(
         horizontalAlignment = Alignment.End
     ) {
         if (!expanded) {
-            // Subtle floating speed pill in fullscreen corner
             Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = Color.Black.copy(alpha = 0.55f),
-                border = BorderStroke(1.dp, BiliPink.copy(alpha = 0.75f)),
+                shape = RoundedCornerShape(999.dp),
+                color = SurfaceDeep.copy(alpha = 0.50f),
+                border = BorderStroke(1.dp, BiliPink.copy(alpha = 0.55f)),
                 modifier = Modifier
-                    .clip(RoundedCornerShape(18.dp))
+                    .clip(RoundedCornerShape(999.dp))
                     .clickable { onExpandedChange(true) }
             ) {
-                Text(
-                    text = "⚡ ${formatSpeed(effectiveSpeed)}",
-                    color = Color.White,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                )
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    BoltIcon(color = BiliPink, size = 13.dp)
+                    Text(
+                        text = formatSpeed(targetSpeed),
+                        color = Color.White.copy(alpha = 0.92f),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
             }
         } else {
             Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = SurfaceCard.copy(alpha = 0.92f),
-                border = BorderStroke(1.dp, SurfaceElevated)
+                shape = RoundedCornerShape(18.dp),
+                color = SurfaceDark.copy(alpha = 0.90f),
+                border = BorderStroke(1.dp, BorderSubtle)
             ) {
                 Column(
-                    modifier = Modifier.padding(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        BoltIcon(color = BiliPink, size = 14.dp)
                         Text(
-                            text = "倍速控制 · ${formatSpeed(effectiveSpeed)}",
+                            text = "倍速 ${formatSpeed(targetSpeed)}",
                             color = TextPrimary,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        MiniActionButton("-0.25x") {
-                            onSelectSpeed((targetSpeed - 0.25f).coerceAtLeast(SpeedPrefs.MIN_SPEED))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        SmallGlassChip("-10s") { onSeekDelta(-10f) }
+                        SmallGlassChip("+10s") { onSeekDelta(10f) }
+                        SmallGlassChip(
+                            label = if (longPressBoostEnabled) "长按 ${formatSpeed(boostSpeed)}" else "长按关",
+                            accent = longPressBoostEnabled,
+                            onClick = onOpenSpeedSheet
+                        )
+                        CircleIconButton(size = 28.dp, onClick = { onExpandedChange(false) }) {
+                            CloseIcon(color = TextSecondary, size = 13.dp)
                         }
-                        MiniActionButton("+0.25x") {
-                            onSelectSpeed((targetSpeed + 0.25f).coerceAtMost(SpeedPrefs.MAX_SPEED))
-                        }
-                        MiniActionButton("-10s") { onSeekDelta(-10f) }
-                        MiniActionButton("+10s") { onSeekDelta(10f) }
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = if (longPressBoostEnabled) BiliCyan.copy(alpha = 0.24f) else SurfaceElevated,
-                            border = BorderStroke(1.dp, if (longPressBoostEnabled) BiliCyan else TextSecondary.copy(alpha = 0.3f)),
-                            modifier = Modifier
-                                .height(26.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable(onClick = onOpenBoostPicker)
-                        ) {
-                            Box(
-                                modifier = Modifier.padding(horizontal = 8.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = if (longPressBoostEnabled) "长按 ${formatSpeed(boostSpeed)}" else "长按关",
-                                    color = if (longPressBoostEnabled) BiliCyan else TextSecondary,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                            }
-                        }
-                        MiniActionButton("收起") { onExpandedChange(false) }
                     }
 
                     Row(
@@ -832,7 +708,7 @@ private fun FullscreenSpeedOverlay(
                     ) {
                         SpeedPrefs.PRESET_SPEEDS.forEach { speed ->
                             val selected = kotlin.math.abs(targetSpeed - speed) < 0.03f
-                            SpeedChip(
+                            SpeedPill(
                                 label = formatSpeed(speed),
                                 selected = selected,
                                 onClick = { onSelectSpeed(speed) }
@@ -846,18 +722,499 @@ private fun FullscreenSpeedOverlay(
 }
 
 @Composable
-private fun SpeedChip(
+private fun SpeedControlSheetContent(
+    uiState: PlayerUiState,
+    onSelectSpeed: (Float) -> Unit,
+    onToggleLongPressBoost: (Boolean) -> Unit,
+    onBoostSpeedChange: (Float) -> Unit,
+    onSeekDelta: (Float) -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 18.dp)
+            .padding(bottom = 26.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        // Sheet header with live video status + quick seek
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(if (uiState.mediaState.hasVideo) ActiveGreen else TextSecondary.copy(alpha = 0.45f))
+                )
+                Text(
+                    text = if (uiState.mediaState.hasVideo) {
+                        "倍速控制 · 当前 ${formatSpeed(uiState.mediaState.actualSpeed)}"
+                    } else {
+                        "倍速控制 · 目标 ${formatSpeed(uiState.targetSpeed)}"
+                    },
+                    color = TextPrimary,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                SmallGlassChip("-10s") { onSeekDelta(-10f) }
+                SmallGlassChip("+10s") { onSeekDelta(10f) }
+            }
+        }
+
+        // Card 1: Regular Playback Speed
+        SheetCard {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("常规播放倍速", color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    SmallGlassChip("-0.1x") {
+                        onSelectSpeed((uiState.targetSpeed - 0.1f).coerceAtLeast(SpeedPrefs.MIN_SPEED))
+                    }
+                    SmallGlassChip("+0.1x") {
+                        onSelectSpeed((uiState.targetSpeed + 0.1f).coerceAtMost(SpeedPrefs.MAX_SPEED))
+                    }
+                    SmallGlassChip("1.0x") { onSelectSpeed(1.0f) }
+                }
+            }
+
+            // 4x2 grid of preset pills
+            val rows = SpeedPrefs.PRESET_SPEEDS.chunked(4)
+            rows.forEach { rowSpeeds ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    rowSpeeds.forEach { speed ->
+                        val selected = kotlin.math.abs(uiState.targetSpeed - speed) < 0.03f
+                        SpeedPill(
+                            label = formatSpeed(speed),
+                            selected = selected,
+                            onClick = { onSelectSpeed(speed) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+
+            Slider(
+                value = uiState.targetSpeed,
+                onValueChange = { raw ->
+                    val snapped = (raw * 20f).roundToInt() / 20f
+                    onSelectSpeed(snapped)
+                },
+                valueRange = 0.5f..8.0f,
+                colors = SliderDefaults.colors(
+                    thumbColor = BiliPink,
+                    activeTrackColor = BiliPink,
+                    inactiveTrackColor = SurfaceElevated
+                )
+            )
+            if (uiState.targetSpeed > 4.0f) {
+                Text(
+                    text = "提示：部分手机系统 WebView 超过 4.0x 时可能自动静音，4.0x 内有声最稳。",
+                    color = TextSecondary,
+                    fontSize = 11.sp
+                )
+            }
+        }
+
+        // Card 2: Immersive Screen Long-Press Boost Speed
+        SheetCard {
+            SettingSwitchRow(
+                title = "长按视频画面加速（沉浸无弹窗）",
+                subtitle = "按住视频任意区域约 0.3 秒临时加速，松手恢复原倍速",
+                checked = uiState.longPressBoostEnabled,
+                onCheckedChange = onToggleLongPressBoost
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("长按目标倍速", color = TextSecondary, fontSize = 13.sp)
+                Text(
+                    text = formatSpeed(uiState.boostSpeed),
+                    color = BiliCyan,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                SpeedPrefs.BOOST_PRESET_SPEEDS.forEach { speed ->
+                    val selected = kotlin.math.abs(uiState.boostSpeed - speed) < 0.03f
+                    SpeedPill(
+                        label = formatSpeed(speed),
+                        selected = selected,
+                        activeColor = BiliCyan,
+                        onClick = { onBoostSpeedChange(speed) }
+                    )
+                }
+            }
+
+            Slider(
+                value = uiState.boostSpeed,
+                onValueChange = { raw ->
+                    val snapped = (raw * 4f).roundToInt() / 4f
+                    onBoostSpeedChange(snapped)
+                },
+                valueRange = 1.5f..8.0f,
+                colors = SliderDefaults.colors(
+                    thumbColor = BiliCyan,
+                    activeTrackColor = BiliCyan,
+                    inactiveTrackColor = SurfaceElevated
+                )
+            )
+        }
+    }
+}
+
+@Composable
+private fun SettingsSheetContent(
+    uiState: PlayerUiState,
+    onReload: () -> Unit,
+    onToggleDesktopMode: () -> Unit,
+    onToggleLockSpeed: (Boolean) -> Unit,
+    onToggleLongPressBoost: (Boolean) -> Unit,
+    onTogglePreservePitch: (Boolean) -> Unit,
+    onToggleBlockAppPrompts: (Boolean) -> Unit,
+    onToggleAutoClipboard: (Boolean) -> Unit,
+    onToggleKeepScreenOn: (Boolean) -> Unit,
+    onUpdateSourceChange: (String) -> Unit,
+    onDownloadProxyChange: (String) -> Unit,
+    onToggleAutoCheckUpdate: (Boolean) -> Unit,
+    onCheckUpdateNow: () -> Unit,
+    onOpenLogin: () -> Unit,
+    onLogout: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 18.dp)
+            .padding(bottom = 26.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = "设置与工具",
+                color = TextPrimary,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold
+            )
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = SurfaceCard,
+                border = BorderStroke(1.dp, BorderSubtle)
+            ) {
+                Text(
+                    text = "v${BuildConfig.VERSION_NAME}",
+                    color = TextSecondary,
+                    fontSize = 12.sp,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                )
+            }
+        }
+
+        // Card 1: Bilibili Account
+        SheetCard {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(if (uiState.isLoggedIn) ActiveGreen.copy(alpha = 0.16f) else BiliPinkSoft),
+                    contentAlignment = Alignment.Center
+                ) {
+                    UserIcon(color = if (uiState.isLoggedIn) ActiveGreen else BiliPink, size = 19.dp)
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (uiState.isLoggedIn) "B 站账号已登录" else "未登录 B 站账号",
+                        color = if (uiState.isLoggedIn) ActiveGreen else TextPrimary,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = if (uiState.isLoggedIn) {
+                            "已持久化登录态，桌面版可选 1080P 高画质"
+                        } else {
+                            "未登录最高限 360P/480P，建议登录一次解锁 1080P"
+                        },
+                        color = TextSecondary,
+                        fontSize = 11.sp
+                    )
+                }
+                if (uiState.isLoggedIn) {
+                    OutlinedButton(
+                        onClick = onLogout,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        modifier = Modifier.height(32.dp)
+                    ) {
+                        Text("退出", color = TextSecondary, fontSize = 12.sp)
+                    }
+                } else {
+                    Button(
+                        onClick = onOpenLogin,
+                        colors = ButtonDefaults.buttonColors(containerColor = BiliPink),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
+                        modifier = Modifier.height(34.dp)
+                    ) {
+                        Text("去登录", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+        }
+
+        // Card 2: Quick Browser Mode & Refresh
+        SheetCard {
+            Text("网页浏览模式", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                SegmentedModeButton(
+                    label = "桌面版（推荐 1080P）",
+                    selected = uiState.desktopMode,
+                    onClick = { if (!uiState.desktopMode) onToggleDesktopMode() },
+                    modifier = Modifier.weight(1f)
+                )
+                SegmentedModeButton(
+                    label = "移动版",
+                    selected = !uiState.desktopMode,
+                    onClick = { if (uiState.desktopMode) onToggleDesktopMode() },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            OutlinedButton(
+                onClick = onReload,
+                border = BorderStroke(1.dp, BorderSubtle),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                RefreshIcon(color = TextPrimary, size = 15.dp)
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("刷新当前页面", color = TextPrimary, fontSize = 13.sp)
+            }
+        }
+
+        // Card 3: Playback Preferences
+        SheetCard {
+            SettingSwitchRow(
+                title = "锁定播放倍速",
+                subtitle = "切分 P、切画质或自动连播时保持倍速不被重置",
+                checked = uiState.lockSpeed,
+                onCheckedChange = onToggleLockSpeed
+            )
+            HorizontalDivider(color = BorderSubtle, thickness = 0.5.dp)
+            SettingSwitchRow(
+                title = "长按视频画面加速",
+                subtitle = "当前长按倍速 ${formatSpeed(uiState.boostSpeed)}，沉浸无弹窗",
+                checked = uiState.longPressBoostEnabled,
+                onCheckedChange = onToggleLongPressBoost
+            )
+            HorizontalDivider(color = BorderSubtle, thickness = 0.5.dp)
+            SettingSwitchRow(
+                title = "保持人声原调",
+                subtitle = "高倍速播放时不变成尖细音色",
+                checked = uiState.preservePitch,
+                onCheckedChange = onTogglePreservePitch
+            )
+            HorizontalDivider(color = BorderSubtle, thickness = 0.5.dp)
+            SettingSwitchRow(
+                title = "屏蔽「打开 App」弹窗",
+                subtitle = "隐藏诱导跳转官方客户端的横幅和悬浮窗",
+                checked = uiState.blockAppPrompts,
+                onCheckedChange = onToggleBlockAppPrompts
+            )
+            HorizontalDivider(color = BorderSubtle, thickness = 0.5.dp)
+            SettingSwitchRow(
+                title = "剪贴板自动识别链接",
+                subtitle = "复制官方 B 站分享链接切回后自动弹出播放条",
+                checked = uiState.autoDetectClipboard,
+                onCheckedChange = onToggleAutoClipboard
+            )
+            HorizontalDivider(color = BorderSubtle, thickness = 0.5.dp)
+            SettingSwitchRow(
+                title = "播放时屏幕常亮",
+                subtitle = "防止看长视频期间手机自动锁屏",
+                checked = uiState.keepScreenOn,
+                onCheckedChange = onToggleKeepScreenOn
+            )
+        }
+
+        // Card 4: Auto Update
+        SheetCard {
+            Text("应用内更新", color = BiliPink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            SettingSwitchRow(
+                title = "启动时静默检查更新",
+                subtitle = "已内置国内多线路自动加速，免代理直连检查与下载",
+                checked = uiState.autoCheckUpdate,
+                onCheckedChange = onToggleAutoCheckUpdate
+            )
+            OutlinedTextField(
+                value = uiState.updateSource,
+                onValueChange = onUpdateSourceChange,
+                label = { Text("更新源（GitHub 仓库或 JSON）", fontSize = 12.sp) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            OutlinedTextField(
+                value = uiState.downloadProxyPrefix,
+                onValueChange = onDownloadProxyChange,
+                label = { Text("自定义加速代理（可选）", fontSize = 12.sp) },
+                placeholder = { Text("留空默认启用内置国内多线路自动加速", fontSize = 12.sp) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            val statusText = when (val st = uiState.updateState) {
+                UpdateUiState.Idle -> "当前版本：v${BuildConfig.VERSION_NAME}（code ${BuildConfig.VERSION_CODE}）"
+                UpdateUiState.Checking -> "正在通过国内加速线路检查新版本..."
+                is UpdateUiState.UpToDate -> "已是最新版本（v${st.version}）"
+                is UpdateUiState.Available -> "发现新版本：v${st.release.versionName}"
+                is UpdateUiState.Downloading -> "正在下载 v${st.release.versionName}..."
+                is UpdateUiState.ReadyToInstall -> "v${st.release.versionName} 已下载就绪"
+                is UpdateUiState.Error -> "检查失败：${st.message}"
+            }
+            Text(
+                text = statusText,
+                color = if (uiState.updateState is UpdateUiState.Error) BiliPink else TextSecondary,
+                fontSize = 12.sp
+            )
+            Button(
+                onClick = onCheckUpdateNow,
+                enabled = uiState.updateState !is UpdateUiState.Checking &&
+                    uiState.updateState !is UpdateUiState.Downloading,
+                colors = ButtonDefaults.buttonColors(containerColor = BiliCyan),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = if (uiState.updateState is UpdateUiState.Checking) "检查中..." else "立即检查更新",
+                    color = Color.White,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SheetCard(content: @Composable () -> Unit) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = SurfaceCard,
+        border = BorderStroke(1.dp, BorderSubtle),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            content()
+        }
+    }
+}
+
+@Composable
+private fun SegmentedModeButton(
     label: String,
     selected: Boolean,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val bg by animateColorAsState(if (selected) BiliCyanSoft else SurfaceElevated, label = "segBg")
+    Surface(
+        modifier = modifier
+            .height(36.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick),
+        color = bg,
+        border = BorderStroke(1.dp, if (selected) BiliCyan else BorderSubtle),
+        shape = RoundedCornerShape(10.dp)
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Text(
+                text = label,
+                color = if (selected) BiliCyan else TextSecondary,
+                fontSize = 12.sp,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+            )
+        }
+    }
+}
+
+@Composable
+private fun CircleIconButton(
+    enabled: Boolean = true,
+    size: androidx.compose.ui.unit.Dp = 34.dp,
+    containerColor: Color = SurfaceCard,
+    borderColor: Color = BorderSubtle,
+    onClick: () -> Unit,
+    content: @Composable () -> Unit
 ) {
     Surface(
         modifier = Modifier
+            .size(size)
+            .clip(CircleShape)
+            .clickable(enabled = enabled, onClick = onClick),
+        color = containerColor,
+        border = BorderStroke(1.dp, borderColor),
+        shape = CircleShape
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            content()
+        }
+    }
+}
+
+@Composable
+private fun SpeedPill(
+    label: String,
+    selected: Boolean,
+    activeColor: Color = BiliPink,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val bg by animateColorAsState(
+        targetValue = if (selected) activeColor else SurfaceCard,
+        label = "speedPillBg"
+    )
+    Surface(
+        modifier = modifier
             .height(34.dp)
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(12.dp))
             .clickable(onClick = onClick),
-        color = if (selected) BiliPink else SurfaceElevated,
-        shape = RoundedCornerShape(10.dp)
+        color = bg,
+        border = if (selected) null else BorderStroke(1.dp, BorderSubtle),
+        shape = RoundedCornerShape(12.dp)
     ) {
         Box(
             modifier = Modifier.padding(horizontal = 12.dp),
@@ -865,8 +1222,8 @@ private fun SpeedChip(
         ) {
             Text(
                 text = label,
-                color = if (selected) Color.White else TextPrimary,
-                fontSize = 13.sp,
+                color = if (selected) Color.White else TextPrimary.copy(alpha = 0.88f),
+                fontSize = 12.sp,
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
             )
         }
@@ -874,30 +1231,85 @@ private fun SpeedChip(
 }
 
 @Composable
-private fun MiniActionButton(
+private fun SmallGlassChip(
     label: String,
-    highlighted: Boolean = false,
+    accent: Boolean = false,
     onClick: () -> Unit
 ) {
     Surface(
         modifier = Modifier
             .height(28.dp)
-            .clip(RoundedCornerShape(8.dp))
+            .clip(RoundedCornerShape(9.dp))
             .clickable(onClick = onClick),
-        color = if (highlighted) BiliPink.copy(alpha = 0.25f) else SurfaceElevated,
-        border = if (highlighted) BorderStroke(1.dp, BiliPink) else null,
-        shape = RoundedCornerShape(8.dp)
+        color = if (accent) BiliCyanSoft else SurfaceElevated,
+        border = BorderStroke(1.dp, if (accent) BiliCyan.copy(alpha = 0.7f) else BorderSubtle),
+        shape = RoundedCornerShape(9.dp)
     ) {
         Box(
-            modifier = Modifier.padding(horizontal = 8.dp),
+            modifier = Modifier.padding(horizontal = 9.dp),
             contentAlignment = Alignment.Center
         ) {
             Text(
                 text = label,
-                color = if (highlighted) BiliPink else TextPrimary,
+                color = if (accent) BiliCyan else TextPrimary,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Medium
             )
+        }
+    }
+}
+
+@Composable
+private fun ClipboardSuggestionBanner(
+    url: String,
+    speed: Float,
+    onPlay: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    Surface(
+        color = BiliPinkSoft,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            BoltIcon(color = BiliPink, size = 16.dp)
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "检测到剪贴板 B 站链接 · ${formatSpeed(speed)} 播放",
+                    color = BiliPink,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = url,
+                    color = TextSecondary,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Button(
+                onClick = onPlay,
+                colors = ButtonDefaults.buttonColors(containerColor = BiliPink),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                modifier = Modifier.height(30.dp)
+            ) {
+                Text("播放", fontSize = 12.sp, color = Color.White, fontWeight = FontWeight.SemiBold)
+            }
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    .clickable(onClick = onDismiss),
+                contentAlignment = Alignment.Center
+            ) {
+                CloseIcon(color = TextSecondary, size = 13.dp)
+            }
         }
     }
 }
@@ -916,7 +1328,7 @@ private fun UrlInputDialog(
         containerColor = SurfaceCard,
         title = {
             Text(
-                text = "打开 B 站链接 / BV号 / 搜索",
+                text = "搜索或打开 B 站链接",
                 color = TextPrimary,
                 fontSize = 16.sp,
                 fontWeight = FontWeight.SemiBold
@@ -929,7 +1341,7 @@ private fun UrlInputDialog(
                     onValueChange = { text = it },
                     placeholder = {
                         Text(
-                            "粘贴 B 站分享文案、b23.tv、BV号或关键词",
+                            "粘贴分享文案、b23.tv、BV号或搜索关键词",
                             color = TextSecondary,
                             fontSize = 13.sp
                         )
@@ -951,9 +1363,7 @@ private fun UrlInputDialog(
                     ) {
                         Text("粘贴并播放", color = BiliPink, fontSize = 13.sp)
                     }
-                    OutlinedButton(
-                        onClick = { text = "" }
-                    ) {
+                    OutlinedButton(onClick = { text = "" }) {
                         Text("清空", color = TextSecondary, fontSize = 13.sp)
                     }
                 }
@@ -970,371 +1380,6 @@ private fun UrlInputDialog(
         dismissButton = {
             TextButton(onClick = onDismiss) {
                 Text("取消", color = TextSecondary)
-            }
-        }
-    )
-}
-
-@Composable
-private fun SettingsDialog(
-    uiState: PlayerUiState,
-    onToggleLockSpeed: (Boolean) -> Unit,
-    onToggleLongPressBoost: (Boolean) -> Unit,
-    onTogglePreservePitch: (Boolean) -> Unit,
-    onToggleBlockAppPrompts: (Boolean) -> Unit,
-    onToggleDesktopMode: () -> Unit,
-    onToggleAutoClipboard: (Boolean) -> Unit,
-    onToggleKeepScreenOn: (Boolean) -> Unit,
-    onBoostSpeedChange: (Float) -> Unit,
-    onUpdateSourceChange: (String) -> Unit,
-    onDownloadProxyChange: (String) -> Unit,
-    onToggleAutoCheckUpdate: (Boolean) -> Unit,
-    onCheckUpdateNow: () -> Unit,
-    onOpenLogin: () -> Unit,
-    onLogout: () -> Unit,
-    onDismiss: () -> Unit
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = SurfaceCard,
-        title = {
-            Text(
-                text = "极速播设置 · v${BuildConfig.VERSION_NAME}",
-                color = TextPrimary,
-                fontSize = 17.sp,
-                fontWeight = FontWeight.SemiBold
-            )
-        },
-        text = {
-            Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                // Bilibili account login card
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = SurfaceElevated,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = if (uiState.isLoggedIn) "B 站账号：已登录" else "B 站账号：未登录",
-                                color = if (uiState.isLoggedIn) ActiveGreen else BiliPink,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Text(
-                                text = if (uiState.isLoggedIn) {
-                                    "已解锁 1080P 高画质（切桌面版可选完整清晰度）"
-                                } else {
-                                    "未登录会被 B 站限流至 360P/480P，建议登录一次"
-                                },
-                                color = TextSecondary,
-                                fontSize = 11.sp,
-                                lineHeight = 14.sp
-                            )
-                        }
-                        if (uiState.isLoggedIn) {
-                            OutlinedButton(
-                                onClick = onLogout,
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                modifier = Modifier.height(32.dp)
-                            ) {
-                                Text("退出", color = TextSecondary, fontSize = 12.sp)
-                            }
-                        } else {
-                            Button(
-                                onClick = onOpenLogin,
-                                colors = ButtonDefaults.buttonColors(containerColor = BiliPink),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                                modifier = Modifier.height(32.dp)
-                            ) {
-                                Text("去登录", color = Color.White, fontSize = 12.sp)
-                            }
-                        }
-                    }
-                }
-
-                SettingSwitchRow(
-                    title = "锁定目标倍速",
-                    subtitle = "切换分P、清晰度或跳转时自动保持倍速不被重置",
-                    checked = uiState.lockSpeed,
-                    onCheckedChange = onToggleLockSpeed
-                )
-                SettingSwitchRow(
-                    title = "保持人声原调",
-                    subtitle = "高倍速播放时不变成尖细音色",
-                    checked = uiState.preservePitch,
-                    onCheckedChange = onTogglePreservePitch
-                )
-                SettingSwitchRow(
-                    title = "隐藏「打开 App」弹窗",
-                    subtitle = "屏蔽移动端网页反复诱导跳转官方客户端的横幅",
-                    checked = uiState.blockAppPrompts,
-                    onCheckedChange = onToggleBlockAppPrompts
-                )
-                SettingSwitchRow(
-                    title = "桌面版网页模式",
-                    subtitle = "切换为 PC 网页版，更容易选 1080P 与完整分P列表",
-                    checked = uiState.desktopMode,
-                    onCheckedChange = { onToggleDesktopMode() }
-                )
-                SettingSwitchRow(
-                    title = "剪贴板自动识别",
-                    subtitle = "从官方 B 站复制链接切回本 App 时弹出快捷播放条",
-                    checked = uiState.autoDetectClipboard,
-                    onCheckedChange = onToggleAutoClipboard
-                )
-                SettingSwitchRow(
-                    title = "播放时屏幕常亮",
-                    subtitle = "防止看长视频时手机自动息屏",
-                    checked = uiState.keepScreenOn,
-                    onCheckedChange = onToggleKeepScreenOn
-                )
-
-                HorizontalDivider(color = SurfaceElevated)
-
-                SettingSwitchRow(
-                    title = "长按视频画面加速",
-                    subtitle = "在视频任意区域长按 0.3 秒临时加速，松手恢复原倍速",
-                    checked = uiState.longPressBoostEnabled,
-                    onCheckedChange = onToggleLongPressBoost
-                )
-                Text(
-                    text = "长按画面目标倍速：${formatSpeed(uiState.boostSpeed)}",
-                    color = TextPrimary,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium
-                )
-                Slider(
-                    value = uiState.boostSpeed,
-                    onValueChange = { raw ->
-                        val snapped = (raw * 4f).roundToInt() / 4f
-                        onBoostSpeedChange(snapped)
-                    },
-                    valueRange = 1.5f..8.0f,
-                    colors = SliderDefaults.colors(
-                        thumbColor = BiliCyan,
-                        activeTrackColor = BiliCyan,
-                        inactiveTrackColor = SurfaceElevated
-                    )
-                )
-
-                HorizontalDivider(color = SurfaceElevated)
-
-                Text(
-                    text = "应用内自动更新",
-                    color = BiliPink,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-                SettingSwitchRow(
-                    title = "启动时自动检查更新",
-                    subtitle = "填写下方更新源后，打开 App 时静默检查新版本",
-                    checked = uiState.autoCheckUpdate,
-                    onCheckedChange = onToggleAutoCheckUpdate
-                )
-                OutlinedTextField(
-                    value = uiState.updateSource,
-                    onValueChange = onUpdateSourceChange,
-                    label = { Text("更新源（GitHub 仓库或 JSON 链接）", fontSize = 12.sp) },
-                    placeholder = {
-                        Text("如 yourname/BiliSpeed 或 https://.../version.json", fontSize = 12.sp)
-                    },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = uiState.downloadProxyPrefix,
-                    onValueChange = onDownloadProxyChange,
-                    label = { Text("自定义下载加速代理（可选）", fontSize = 12.sp) },
-                    placeholder = {
-                        Text("留空默认启用内置国内多线路自动加速", fontSize = 12.sp)
-                    },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                val statusText = when (val st = uiState.updateState) {
-                    UpdateUiState.Idle -> "当前版本：v${BuildConfig.VERSION_NAME}（code ${BuildConfig.VERSION_CODE}）"
-                    UpdateUiState.Checking -> "正在检查新版本..."
-                    is UpdateUiState.UpToDate -> "已是最新版本（v${st.version}）"
-                    is UpdateUiState.Available -> "发现新版本：v${st.release.versionName}"
-                    is UpdateUiState.Downloading -> "正在下载更新 v${st.release.versionName}..."
-                    is UpdateUiState.ReadyToInstall -> "v${st.release.versionName} 已下载完成，等待安装"
-                    is UpdateUiState.Error -> "检查失败：${st.message}"
-                }
-                Text(
-                    text = statusText,
-                    color = if (uiState.updateState is UpdateUiState.Error) BiliPink else TextSecondary,
-                    fontSize = 12.sp
-                )
-                OutlinedButton(
-                    onClick = onCheckUpdateNow,
-                    enabled = uiState.updateState !is UpdateUiState.Checking &&
-                        uiState.updateState !is UpdateUiState.Downloading,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = if (uiState.updateState is UpdateUiState.Checking) "检查中..." else "立即检查更新",
-                        color = BiliCyan,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium
-                    )
-                }
-
-                Text(
-                    text = "小贴士：在官方 B 站点击「分享 → 更多 → 哔哩极速播」可直接跳转播放；如需 1080P 画质，在网页内登录一次 B 站账号即可持久化保存。",
-                    color = TextSecondary,
-                    fontSize = 11.sp,
-                    lineHeight = 16.sp
-                )
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = onDismiss,
-                colors = ButtonDefaults.buttonColors(containerColor = BiliPink)
-            ) {
-                Text("完成", color = Color.White)
-            }
-        }
-    )
-}
-
-@Composable
-private fun BoostSpeedPickerDialog(
-    boostSpeed: Float,
-    enabled: Boolean,
-    onToggleEnabled: (Boolean) -> Unit,
-    onSelectBoostSpeed: (Float) -> Unit,
-    onDismiss: () -> Unit
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = SurfaceCard,
-        title = {
-            Text(
-                text = "长按视频画面倍速",
-                color = TextPrimary,
-                fontSize = 17.sp,
-                fontWeight = FontWeight.SemiBold
-            )
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                SettingSwitchRow(
-                    title = "启用长按画面加速",
-                    subtitle = "在视频画面任意位置长按约 0.3 秒即可加速，松手恢复原倍速",
-                    checked = enabled,
-                    onCheckedChange = onToggleEnabled
-                )
-
-                Text(
-                    text = "当前长按倍速：${formatSpeed(boostSpeed)}",
-                    color = BiliCyan,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Bold
-                )
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    SpeedPrefs.BOOST_PRESET_SPEEDS.forEach { speed ->
-                        val selected = kotlin.math.abs(boostSpeed - speed) < 0.03f
-                        SpeedChip(
-                            label = formatSpeed(speed),
-                            selected = selected,
-                            onClick = { onSelectBoostSpeed(speed) }
-                        )
-                    }
-                }
-
-                Slider(
-                    value = boostSpeed,
-                    onValueChange = { raw ->
-                        val snapped = (raw * 4f).roundToInt() / 4f
-                        onSelectBoostSpeed(snapped)
-                    },
-                    valueRange = 1.5f..8.0f,
-                    colors = SliderDefaults.colors(
-                        thumbColor = BiliCyan,
-                        activeTrackColor = BiliCyan,
-                        inactiveTrackColor = SurfaceElevated
-                    )
-                )
-
-                if (boostSpeed > 4.0f) {
-                    Text(
-                        text = "提示：部分系统 WebView 超过 4.0x 时可能自动静音，2.5x ~ 4.0x 为最佳有声体验。",
-                        color = TextSecondary,
-                        fontSize = 11.sp
-                    )
-                }
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = onDismiss,
-                colors = ButtonDefaults.buttonColors(containerColor = BiliPink)
-            ) {
-                Text("确定", color = Color.White)
-            }
-        }
-    )
-}
-
-@Composable
-private fun AccountDialog(
-    onReLogin: () -> Unit,
-    onLogout: () -> Unit,
-    onDismiss: () -> Unit
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = SurfaceCard,
-        title = {
-            Text(
-                text = "B 站账号已登录",
-                color = ActiveGreen,
-                fontSize = 17.sp,
-                fontWeight = FontWeight.SemiBold
-            )
-        },
-        text = {
-            Text(
-                text = "你的 B 站登录状态已保存在本机，可解锁 1080P 高画质。若在手机版网页上看不到 1080P 选项，点击顶部「移动 → 桌面」切换到桌面版即可选择完整清晰度。",
-                color = TextPrimary,
-                fontSize = 13.sp,
-                lineHeight = 19.sp
-            )
-        },
-        confirmButton = {
-            Button(
-                onClick = onDismiss,
-                colors = ButtonDefaults.buttonColors(containerColor = BiliPink)
-            ) {
-                Text("知道了", color = Color.White)
-            }
-        },
-        dismissButton = {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                TextButton(onClick = onReLogin) {
-                    Text("切换账号", color = BiliCyan)
-                }
-                TextButton(onClick = onLogout) {
-                    Text("退出登录", color = TextSecondary)
-                }
             }
         }
     )
@@ -1378,10 +1423,10 @@ private fun UpdateDialog(
                 when (updateState) {
                     is UpdateUiState.Available -> {
                         Text(
-                            text = "当前版本：v${BuildConfig.VERSION_NAME} → 最新版本：v${updateState.release.versionName}",
+                            text = "v${BuildConfig.VERSION_NAME} → v${updateState.release.versionName}",
                             color = BiliCyan,
                             fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium
+                            fontWeight = FontWeight.SemiBold
                         )
                         Text(
                             text = updateState.release.releaseNotes,
@@ -1426,21 +1471,16 @@ private fun UpdateDialog(
                         }
                     }
                     is UpdateUiState.ReadyToInstall -> {
-                        if (updateState.needsInstallPermission) {
-                            Text(
-                                text = "安装包已下载完成！首次应用内更新需要在系统设置中开启「允许安装未知应用」，开启后返回本页面即可一键安装。",
-                                color = TextPrimary,
-                                fontSize = 13.sp,
-                                lineHeight = 19.sp
-                            )
-                        } else {
-                            Text(
-                                text = "安装包已校验通过，点击下方按钮立即覆盖安装（B 站登录状态和倍速配置不会丢失）。",
-                                color = TextPrimary,
-                                fontSize = 13.sp,
-                                lineHeight = 19.sp
-                            )
-                        }
+                        Text(
+                            text = if (updateState.needsInstallPermission) {
+                                "安装包已下载完成！首次应用内更新需要在系统设置中开启「允许安装未知应用」，开启后返回自动安装。"
+                            } else {
+                                "安装包已校验通过，点击下方按钮立即无损覆盖安装。"
+                            },
+                            color = TextPrimary,
+                            fontSize = 13.sp,
+                            lineHeight = 19.sp
+                        )
                     }
                     is UpdateUiState.Error -> {
                         Text(
@@ -1521,9 +1561,6 @@ private fun UpdateDialog(
     )
 }
 
-private fun formatMb(bytes: Long): String =
-    String.format(Locale.US, "%.2f MB", bytes / (1024f * 1024f))
-
 @Composable
 private fun SettingSwitchRow(
     title: String,
@@ -1538,7 +1575,7 @@ private fun SettingSwitchRow(
     ) {
         Column(modifier = Modifier.weight(1f)) {
             Text(text = title, color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-            Text(text = subtitle, color = TextSecondary, fontSize = 11.sp, lineHeight = 14.sp)
+            Text(text = subtitle, color = TextSecondary, fontSize = 11.sp, lineHeight = 15.sp)
         }
         Switch(
             checked = checked,
@@ -1550,6 +1587,9 @@ private fun SettingSwitchRow(
         )
     }
 }
+
+private fun formatMb(bytes: Long): String =
+    String.format(Locale.US, "%.2f MB", bytes / (1024f * 1024f))
 
 fun formatSpeed(speed: Float): String {
     val rounded = (speed * 100f).roundToInt() / 100f

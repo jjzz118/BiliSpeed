@@ -6,13 +6,18 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 
 val BiliPink = Color(0xFFFB7299)
-val BiliPinkDark = Color(0xFFD84B75)
-val BiliCyan = Color(0xFF00AEEC)
-val SurfaceDark = Color(0xFF121318)
-val SurfaceCard = Color(0xFF1C1E26)
-val SurfaceElevated = Color(0xFF262936)
-val TextPrimary = Color(0xFFF3F4F8)
-val TextSecondary = Color(0xFF9EA3B5)
+val BiliPinkSoft = Color(0x33FB7299)
+val BiliCyan = Color(0xFF23ADE5)
+val BiliCyanSoft = Color(0x2823ADE5)
+
+val SurfaceDeep = Color(0xFF0B0D12)
+val SurfaceDark = Color(0xFF11141C)
+val SurfaceCard = Color(0xFF191D28)
+val SurfaceElevated = Color(0xFF232837)
+val BorderSubtle = Color(0x1FFFFFFF)
+
+val TextPrimary = Color(0xFFF4F6FB)
+val TextSecondary = Color(0xFF969DB2)
 val ActiveGreen = Color(0xFF2ED573)
 
 private val BiliDarkScheme = darkColorScheme(
@@ -20,12 +25,13 @@ private val BiliDarkScheme = darkColorScheme(
     onPrimary = Color.White,
     secondary = BiliCyan,
     onSecondary = Color.White,
-    background = SurfaceDark,
+    background = SurfaceDeep,
     onBackground = TextPrimary,
-    surface = SurfaceCard,
+    surface = SurfaceDark,
     onSurface = TextPrimary,
-    surfaceVariant = SurfaceElevated,
-    onSurfaceVariant = TextSecondary
+    surfaceVariant = SurfaceCard,
+    onSurfaceVariant = TextSecondary,
+    outline = BorderSubtle
 )
 
 @Composable
