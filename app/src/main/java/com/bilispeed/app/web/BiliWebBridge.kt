@@ -8,6 +8,12 @@ data class QualityOption(
     val active: Boolean
 )
 
+data class SubtitleOption(
+    val index: Int,
+    val label: String,
+    val active: Boolean
+)
+
 data class MediaPlaybackState(
     val hasVideo: Boolean = false,
     val isPlaying: Boolean = false,
@@ -18,7 +24,11 @@ data class MediaPlaybackState(
     val bufferedEnd: Double = 0.0,
     val danmakuVisible: Boolean = true,
     val currentQualityLabel: String = "",
-    val qualities: List<QualityOption> = emptyList()
+    val qualities: List<QualityOption> = emptyList(),
+    val hasSubtitles: Boolean = false,
+    val subtitleEnabled: Boolean = false,
+    val currentSubtitleLabel: String = "",
+    val subtitles: List<SubtitleOption> = emptyList()
 )
 
 class BiliWebBridge(
@@ -35,9 +45,14 @@ class BiliWebBridge(
         bufferedEnd: Double,
         danmakuVisible: Boolean,
         currentQualityLabel: String,
-        qualitiesSerialized: String
+        qualitiesSerialized: String,
+        hasSubtitles: Boolean,
+        subtitleEnabled: Boolean,
+        currentSubtitleLabel: String,
+        subtitlesSerialized: String
     ) {
         val qualities = parseQualities(qualitiesSerialized)
+        val subtitles = parseSubtitles(subtitlesSerialized)
         onStateUpdate(
             MediaPlaybackState(
                 hasVideo = hasVideo,
@@ -49,7 +64,11 @@ class BiliWebBridge(
                 bufferedEnd = bufferedEnd.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0,
                 danmakuVisible = danmakuVisible,
                 currentQualityLabel = currentQualityLabel.trim(),
-                qualities = qualities
+                qualities = qualities,
+                hasSubtitles = hasSubtitles || subtitles.isNotEmpty(),
+                subtitleEnabled = subtitleEnabled,
+                currentSubtitleLabel = currentSubtitleLabel.trim(),
+                subtitles = subtitles
             )
         )
     }
@@ -64,6 +83,19 @@ class BiliWebBridge(
             if (label.isEmpty()) return@mapNotNull null
             val active = parts[2] == "1"
             QualityOption(index = idx, label = label, active = active)
+        }
+    }
+
+    private fun parseSubtitles(serialized: String): List<SubtitleOption> {
+        if (serialized.isBlank()) return emptyList()
+        return serialized.split("||").mapNotNull { entry ->
+            val parts = entry.split("::")
+            if (parts.size < 3) return@mapNotNull null
+            val idx = parts[0].toIntOrNull() ?: return@mapNotNull null
+            val label = parts[1].trim()
+            if (label.isEmpty()) return@mapNotNull null
+            val active = parts[2] == "1"
+            SubtitleOption(index = idx, label = label, active = active)
         }
     }
 }

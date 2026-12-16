@@ -163,6 +163,9 @@ class MainActivity : ComponentActivity() {
                     onSelectQuality = { index ->
                         webView.evaluateJavascript(SpeedScriptInjector.buildSelectQualityScript(index), null)
                     },
+                    onSelectSubtitle = { index ->
+                        webView.evaluateJavascript(SpeedScriptInjector.buildSelectSubtitleScript(index), null)
+                    },
                     getBrightness = { readCurrentBrightness() },
                     setBrightness = { fraction -> applyScreenBrightness(fraction) },
                     getVolume = { readCurrentMediaVolume() },

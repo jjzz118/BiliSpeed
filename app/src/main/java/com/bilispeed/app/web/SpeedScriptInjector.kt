@@ -125,6 +125,54 @@ object SpeedScriptInjector {
                         return { currentLabel: currentLabel, serialized: items.join('||') };
                     }
 
+                    function readSubtitleInfo() {
+                        var hasSub = false;
+                        var enabled = false;
+                        var currentLabel = '';
+                        var items = [];
+                        try {
+                            var btn = document.querySelector('.bpx-player-ctrl-subtitle');
+                            if (btn && getComputedStyle(btn).display !== 'none') {
+                                hasSub = true;
+                            }
+                            var nodes = document.querySelectorAll('.bpx-player-ctrl-subtitle-language-item');
+                            if (hasSub && nodes.length === 0 && btn && !window.__biliSpeedSubProbed) {
+                                window.__biliSpeedSubProbed = true;
+                                btn.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }));
+                            }
+                            var closeBtn = document.querySelector('.bpx-player-ctrl-subtitle-close-switch');
+                            var closedByBili = !!(closeBtn && closeBtn.classList.contains('bpx-state-active'));
+                            var hiddenByUs = !!(document.documentElement && document.documentElement.classList.contains('bilispeed-hide-subtitle'));
+
+                            for (var i = 0; i < nodes.length; i++) {
+                                var n = nodes[i];
+                                var label = (n.textContent || '').replace(/\s+/g, ' ').trim();
+                                var active = n.classList.contains('bpx-state-active') && !closedByBili && !hiddenByUs;
+                                if (active) {
+                                    enabled = true;
+                                    currentLabel = label;
+                                }
+                                if (label) {
+                                    hasSub = true;
+                                    items.push(i + '::' + label.replace(/\|\||::/g, '') + '::' + (active ? '1' : '0'));
+                                }
+                            }
+                            if (!enabled && !closedByBili && !hiddenByUs) {
+                                var subPanel = document.querySelector('.bpx-player-subtitle-panel-text');
+                                if (subPanel && (subPanel.textContent || '').trim().length > 0) {
+                                    hasSub = true;
+                                    enabled = true;
+                                }
+                            }
+                        } catch (_) {}
+                        return {
+                            hasSub: hasSub,
+                            enabled: enabled,
+                            currentLabel: currentLabel,
+                            serialized: items.join('||')
+                        };
+                    }
+
                     function applyPitch(media, preserve) {
                         try {
                             if ('preservesPitch' in media) media.preservesPitch = preserve;
@@ -185,6 +233,7 @@ object SpeedScriptInjector {
                                     }
                                 } catch (_) {}
                                 var qInfo = readQualityInfo();
+                                var sInfo = readSubtitleInfo();
                                 window.BiliSpeedBridge.onMediaState(
                                     true,
                                     !primary.paused && !primary.ended,
@@ -195,10 +244,14 @@ object SpeedScriptInjector {
                                     isFinite(bufEnd) ? bufEnd : 0,
                                     !!window.__biliSpeedDanmakuVisible,
                                     qInfo.currentLabel,
-                                    qInfo.serialized
+                                    qInfo.serialized,
+                                    sInfo.hasSub,
+                                    sInfo.enabled,
+                                    sInfo.currentLabel,
+                                    sInfo.serialized
                                 );
                             } else {
-                                window.BiliSpeedBridge.onMediaState(false, false, 1.0, 0, 0, 0, 0, true, '', '');
+                                window.BiliSpeedBridge.onMediaState(false, false, 1.0, 0, 0, 0, 0, true, '', '', false, false, '', '');
                             }
                         } catch (_) {}
                     }
@@ -262,10 +315,15 @@ object SpeedScriptInjector {
                                 '  pointer-events: none !important;',
                                 '  transition: none !important;',
                                 '}',
-                                '/* Custom danmaku visibility toggle */',
+                                '/* Custom danmaku & subtitle visibility toggles */',
                                 'html.bilispeed-hide-danmaku .bpx-player-row-dm-wrap,',
                                 'html.bilispeed-hide-danmaku .b-danmaku,',
                                 'html.bilispeed-hide-danmaku .mplayer-danmaku {',
+                                '  opacity: 0 !important;',
+                                '  visibility: hidden !important;',
+                                '}',
+                                'html.bilispeed-hide-subtitle .bpx-player-subtitle-wrap,',
+                                'html.bilispeed-hide-subtitle .bpx-player-subtitle-panel {',
                                 '  opacity: 0 !important;',
                                 '  visibility: hidden !important;',
                                 '}',
@@ -796,6 +854,40 @@ object SpeedScriptInjector {
                         if (window.__biliSpeedApply) window.__biliSpeedApply(true);
                     }, 400);
                 }
+            } catch (_) {}
+        })();
+    """.trimIndent()
+
+    /**
+     * Selects a CC/AI subtitle language by index, or disables subtitles when index < 0.
+     */
+    fun buildSelectSubtitleScript(index: Int): String = """
+        (function() {
+            try {
+                var root = document.documentElement;
+                if ($index < 0) {
+                    if (root) root.classList.add('bilispeed-hide-subtitle');
+                    var closeBtn = document.querySelector('.bpx-player-ctrl-subtitle-close-switch');
+                    if (closeBtn && !closeBtn.classList.contains('bpx-state-active')) {
+                        closeBtn.click();
+                    }
+                } else {
+                    if (root) root.classList.remove('bilispeed-hide-subtitle');
+                    var btn = document.querySelector('.bpx-player-ctrl-subtitle');
+                    var nodes = document.querySelectorAll('.bpx-player-ctrl-subtitle-language-item');
+                    if (nodes.length === 0 && btn) {
+                        btn.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }));
+                        nodes = document.querySelectorAll('.bpx-player-ctrl-subtitle-language-item');
+                    }
+                    if (nodes && nodes[$index]) {
+                        nodes[$index].click();
+                    } else if (btn) {
+                        btn.click();
+                    }
+                }
+                setTimeout(function() {
+                    if (window.__biliSpeedReportState) window.__biliSpeedReportState();
+                }, 250);
             } catch (_) {}
         })();
     """.trimIndent()

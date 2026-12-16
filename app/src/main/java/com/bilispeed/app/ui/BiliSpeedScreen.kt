@@ -165,6 +165,7 @@ fun BiliSpeedScreen(
     onLongPressBoostOverride: (Boolean) -> Unit,
     onToggleDanmaku: (Boolean) -> Unit,
     onSelectQuality: (Int) -> Unit,
+    onSelectSubtitle: (Int) -> Unit,
     getBrightness: () -> Float,
     setBrightness: (Float) -> Unit,
     getVolume: () -> Float,
@@ -411,7 +412,8 @@ fun BiliSpeedScreen(
                     onSelectBoostSpeed = onBoostSpeedChange,
                     onLongPressBoostChange = onLongPressBoostOverride,
                     onToggleDanmaku = onToggleDanmaku,
-                    onSelectQuality = onSelectQuality
+                    onSelectQuality = onSelectQuality,
+                    onSelectSubtitle = onSelectSubtitle
                 )
             }
         }

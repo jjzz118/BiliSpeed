@@ -76,6 +76,7 @@ import com.bilispeed.app.ui.theme.BiliCyan
 import com.bilispeed.app.ui.theme.BiliPink
 import com.bilispeed.app.web.MediaPlaybackState
 import com.bilispeed.app.web.QualityOption
+import com.bilispeed.app.web.SubtitleOption
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -93,7 +94,8 @@ private enum class DragGestureMode {
 private enum class FullscreenModal {
     NONE,
     SPEED,
-    QUALITY
+    QUALITY,
+    SUBTITLE
 }
 
 @Composable
@@ -115,7 +117,8 @@ fun CustomFullscreenPlayerOverlay(
     onSelectBoostSpeed: (Float) -> Unit,
     onLongPressBoostChange: (Boolean) -> Unit,
     onToggleDanmaku: (Boolean) -> Unit,
-    onSelectQuality: (Int) -> Unit
+    onSelectQuality: (Int) -> Unit,
+    onSelectSubtitle: (Int) -> Unit
 ) {
     val scope = rememberCoroutineScope()
 
@@ -500,6 +503,20 @@ fun CustomFullscreenPlayerOverlay(
                     )
                 }
 
+                // CC / AI Subtitle toggle & language picker pill (shown when video has subtitles)
+                if (mediaState.hasSubtitles) {
+                    val subText = if (mediaState.subtitleEnabled) "字幕 开" else "字幕 关"
+                    PlayerTopPill(
+                        text = subText,
+                        accent = false,
+                        cyanAccent = mediaState.subtitleEnabled,
+                        onClick = {
+                            interactionTick++
+                            activeModal = FullscreenModal.SUBTITLE
+                        }
+                    )
+                }
+
                 // Danmaku toggle pill
                 PlayerTopPill(
                     text = if (mediaState.danmakuVisible) "弹幕 开" else "弹幕 关",
@@ -842,6 +859,149 @@ fun CustomFullscreenPlayerOverlay(
                 },
                 onDismiss = { activeModal = FullscreenModal.NONE }
             )
+        }
+
+        // 9. In-Fullscreen Subtitle Switcher Modal (right side sheet style)
+        AnimatedVisibility(
+            visible = activeModal == FullscreenModal.SUBTITLE,
+            enter = fadeIn(tween(160)),
+            exit = fadeOut(tween(140))
+        ) {
+            SubtitlePickerModal(
+                subtitleEnabled = mediaState.subtitleEnabled,
+                subtitles = mediaState.subtitles,
+                onSelect = { idx ->
+                    onSelectSubtitle(idx)
+                    activeModal = FullscreenModal.NONE
+                },
+                onDismiss = { activeModal = FullscreenModal.NONE }
+            )
+        }
+    }
+}
+
+@Composable
+private fun SubtitlePickerModal(
+    subtitleEnabled: Boolean,
+    subtitles: List<SubtitleOption>,
+    onSelect: (Int) -> Unit,
+    onDismiss: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.40f))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onDismiss
+            ),
+        contentAlignment = Alignment.CenterEnd
+    ) {
+        Surface(
+            color = Color(0xEB151822),
+            border = BorderStroke(1.dp, Color(0x28FFFFFF)),
+            modifier = Modifier
+                .fillMaxHeight()
+                .width(230.dp)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {}
+                )
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = "CC / AI 字幕",
+                    color = Color.White,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(bottom = 4.dp)
+                )
+
+                // Off option
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (!subtitleEnabled) BiliCyan.copy(alpha = 0.24f) else Color(0x18FFFFFF),
+                    border = if (!subtitleEnabled) BorderStroke(1.dp, BiliCyan) else null,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(40.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { onSelect(-1) }
+                ) {
+                    Box(
+                        modifier = Modifier.padding(horizontal = 12.dp),
+                        contentAlignment = Alignment.CenterStart
+                    ) {
+                        Text(
+                            text = "关闭字幕",
+                            color = if (!subtitleEnabled) BiliCyan else Color.White,
+                            fontSize = 13.sp,
+                            fontWeight = if (!subtitleEnabled) FontWeight.Bold else FontWeight.Normal
+                        )
+                    }
+                }
+
+                if (subtitles.isEmpty()) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (subtitleEnabled) BiliCyan.copy(alpha = 0.24f) else Color(0x18FFFFFF),
+                        border = if (subtitleEnabled) BorderStroke(1.dp, BiliCyan) else null,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(40.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { onSelect(0) }
+                    ) {
+                        Box(
+                            modifier = Modifier.padding(horizontal = 12.dp),
+                            contentAlignment = Alignment.CenterStart
+                        ) {
+                            Text(
+                                text = "开启默认字幕",
+                                color = if (subtitleEnabled) BiliCyan else Color.White,
+                                fontSize = 13.sp,
+                                fontWeight = if (subtitleEnabled) FontWeight.Bold else FontWeight.Normal
+                            )
+                        }
+                    }
+                } else {
+                    subtitles.forEach { s ->
+                        val active = subtitleEnabled && s.active
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (active) BiliCyan.copy(alpha = 0.24f) else Color(0x18FFFFFF),
+                            border = if (active) BorderStroke(1.dp, BiliCyan) else null,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(40.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { onSelect(s.index) }
+                        ) {
+                            Box(
+                                modifier = Modifier.padding(horizontal = 12.dp),
+                                contentAlignment = Alignment.CenterStart
+                            ) {
+                                Text(
+                                    text = s.label,
+                                    color = if (active) BiliCyan else Color.White,
+                                    fontSize = 13.sp,
+                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
