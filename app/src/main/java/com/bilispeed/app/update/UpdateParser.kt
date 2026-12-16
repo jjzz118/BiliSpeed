@@ -24,9 +24,12 @@ data class ResolvedUpdateEndpoint(
 object UpdateParser {
 
     val DEFAULT_CHINA_PROXIES = listOf(
-        "https://gh-proxy.com/",
+        "https://hk.gh-proxy.org/",
+        "https://cdn.gh-proxy.org/",
+        "https://gh-proxy.org/",
+        "https://edgeone.gh-proxy.org/",
         "https://hk.gh-proxy.com/",
-        "https://ghfast.top/"
+        "https://gh-proxy.com/"
     )
 
     private val OWNER_REPO_REGEX = Regex("""^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$""")
@@ -237,6 +240,14 @@ object UpdateParser {
 
     fun cleanVersionLabel(raw: String): String =
         raw.trim().removePrefix("v").removePrefix("V")
+
+    fun extractHostLabel(url: String): String {
+        return try {
+            java.net.URI(url).host?.lowercase().orEmpty().ifBlank { url }
+        } catch (_: Exception) {
+            url
+        }
+    }
 
     private fun buildProxyList(customProxyPrefix: String): List<String> {
         val list = LinkedHashSet<String>()

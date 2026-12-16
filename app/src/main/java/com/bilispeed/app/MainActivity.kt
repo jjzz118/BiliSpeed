@@ -267,6 +267,9 @@ class MainActivity : ComponentActivity() {
                     onCancelDownloadUpdate = {
                         cancelUpdateDownload()
                     },
+                    onOpenBrowserDownload = { release ->
+                        AppUpdater.openExternalDownload(this, release, uiState.downloadProxyPrefix)
+                    },
                     onInstallDownloadedApk = {
                         triggerPendingApkInstall()
                     },
@@ -719,13 +722,16 @@ class MainActivity : ComponentActivity() {
                     context = this@MainActivity,
                     release = release,
                     customProxyPrefix = uiState.downloadProxyPrefix,
-                    onProgress = { downloaded, total ->
+                    onProgress = { progress ->
                         runOnUiThread {
                             uiState = uiState.copy(
                                 updateState = UpdateUiState.Downloading(
                                     release = release,
-                                    downloadedBytes = downloaded,
-                                    totalBytes = total
+                                    downloadedBytes = progress.downloadedBytes,
+                                    totalBytes = progress.totalBytes,
+                                    speedBytesPerSec = progress.speedBytesPerSec,
+                                    activeHost = progress.activeHost,
+                                    statusHint = progress.statusHint
                                 )
                             )
                         }

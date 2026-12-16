@@ -8,9 +8,15 @@ import android.provider.Settings
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -24,11 +30,24 @@ sealed class UpdateCheckResult {
     data class Error(val message: String) : UpdateCheckResult()
 }
 
+data class DownloadProgress(
+    val downloadedBytes: Long,
+    val totalBytes: Long,
+    val speedBytesPerSec: Long = 0L,
+    val activeHost: String = "",
+    val statusHint: String = ""
+)
+
 object AppUpdater {
-    private const val CHECK_CONNECT_TIMEOUT_MS = 7_000
-    private const val CHECK_READ_TIMEOUT_MS = 10_000
-    private const val DOWNLOAD_CONNECT_TIMEOUT_MS = 10_000
-    private const val DOWNLOAD_READ_TIMEOUT_MS = 20_000
+    private const val CHECK_CONNECT_TIMEOUT_MS = 4_500
+    private const val CHECK_READ_TIMEOUT_MS = 6_000
+    private const val PROBE_CONNECT_TIMEOUT_MS = 3_200
+    private const val PROBE_READ_TIMEOUT_MS = 3_500
+    private const val PROBE_OVERALL_CAP_MS = 4_200L
+    private const val DOWNLOAD_CONNECT_TIMEOUT_MS = 5_500
+    private const val DOWNLOAD_READ_TIMEOUT_MS = 8_500
+    private const val SLOW_SPEED_THRESHOLD_BPS = 45L * 1024L // 45 KB/s
+    private const val SLOW_STALL_LIMIT_MS = 5_000L
     private const val MAX_REDIRECTS = 6
 
     suspend fun checkForUpdate(
@@ -43,26 +62,21 @@ object AppUpdater {
         val candidates = UpdateParser.buildCheckCandidates(endpoint, proxyPrefix)
         var lastError: String? = null
 
-        for ((url, type) in candidates) {
+        // Race the top 4 mirror candidates concurrently so the fastest healthy node wins immediately
+        val fastBatch = candidates.take(4)
+        val fastRelease = raceCheckBatch(fastBatch)
+        if (fastRelease != null) {
+            return@withContext evaluateRelease(fastRelease, currentVersionName, currentVersionCode)
+        }
+
+        // Sequential fallback through remaining candidates (direct / GitHub API)
+        for ((url, type) in candidates.drop(fastBatch.size)) {
             currentCoroutineContext().ensureActive()
             try {
                 val json = fetchText(url)
-                val release = when (type) {
-                    UpdateSourceType.GITHUB_RELEASES -> UpdateParser.parseGitHubReleaseJson(json)
-                    UpdateSourceType.CUSTOM_JSON -> UpdateParser.parseCustomManifestJson(json)
-                }
+                val release = parseRelease(json, type)
                 if (release != null) {
-                    val hasUpdate = UpdateParser.isNewerVersion(
-                        remoteVersionName = release.versionName,
-                        remoteVersionCode = release.versionCode,
-                        currentVersionName = currentVersionName,
-                        currentVersionCode = currentVersionCode
-                    )
-                    return@withContext if (hasUpdate) {
-                        UpdateCheckResult.UpdateAvailable(release)
-                    } else {
-                        UpdateCheckResult.UpToDate(release.versionName)
-                    }
+                    return@withContext evaluateRelease(release, currentVersionName, currentVersionCode)
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -78,7 +92,7 @@ object AppUpdater {
         context: Context,
         release: ReleaseInfo,
         customProxyPrefix: String = "",
-        onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit
+        onProgress: (DownloadProgress) -> Unit
     ): File = withContext(Dispatchers.IO) {
         val updatesDir = File(context.cacheDir, "updates").apply { mkdirs() }
         updatesDir.listFiles()?.forEach { it.delete() }
@@ -87,13 +101,39 @@ object AppUpdater {
         val tempFile = File(updatesDir, "BiliSpeed-$safeVer.apk.part")
         val finalFile = File(updatesDir, "BiliSpeed-$safeVer.apk")
 
-        val candidates = UpdateParser.buildDownloadCandidates(release.apkUrl, customProxyPrefix)
+        val rawCandidates = UpdateParser.buildDownloadCandidates(release.apkUrl, customProxyPrefix)
+
+        onProgress(
+            DownloadProgress(
+                downloadedBytes = 0L,
+                totalBytes = -1L,
+                statusHint = "正在并发测速，自动优选最快下载线路..."
+            )
+        )
+
+        val orderedCandidates = rankDownloadCandidates(rawCandidates, hasCustomProxy = customProxyPrefix.isNotBlank())
         var lastError: Exception? = null
 
-        for (candidateUrl in candidates) {
+        for ((idx, candidateUrl) in orderedCandidates.withIndex()) {
             currentCoroutineContext().ensureActive()
+            val hasFallback = idx < orderedCandidates.lastIndex
+            val host = UpdateParser.extractHostLabel(candidateUrl)
+            onProgress(
+                DownloadProgress(
+                    downloadedBytes = 0L,
+                    totalBytes = -1L,
+                    activeHost = host,
+                    statusHint = if (idx == 0) "已选定最快线路：$host" else "切换高速备用线路：$host"
+                )
+            )
             try {
-                downloadSingleUrl(candidateUrl, tempFile, onProgress)
+                downloadSingleUrl(
+                    urlString = candidateUrl,
+                    hostLabel = host,
+                    tempFile = tempFile,
+                    abortOnSlowSpeed = hasFallback,
+                    onProgress = onProgress
+                )
                 if (!isValidApkZip(tempFile)) {
                     tempFile.delete()
                     throw IOException("当前线路返回的不是有效 APK，切换下一条线路")
@@ -104,7 +144,15 @@ object AppUpdater {
                     tempFile.copyTo(finalFile, overwrite = true)
                     tempFile.delete()
                 }
-                onProgress(finalFile.length(), finalFile.length())
+                val finalSize = finalFile.length()
+                onProgress(
+                    DownloadProgress(
+                        downloadedBytes = finalSize,
+                        totalBytes = finalSize,
+                        activeHost = host,
+                        statusHint = "下载完成"
+                    )
+                )
                 return@withContext finalFile
             } catch (e: CancellationException) {
                 tempFile.delete()
@@ -147,10 +195,151 @@ object AppUpdater {
         context.startActivity(intent)
     }
 
+    fun openExternalDownload(context: Context, release: ReleaseInfo, customProxyPrefix: String = "") {
+        val bestUrl = UpdateParser.buildDownloadCandidates(release.apkUrl, customProxyPrefix)
+            .firstOrNull() ?: release.apkUrl
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(bestUrl)).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(intent)
+    }
+
+    private suspend fun raceCheckBatch(
+        batch: List<Pair<String, UpdateSourceType>>
+    ): ReleaseInfo? = coroutineScope {
+        if (batch.isEmpty()) return@coroutineScope null
+        val channel = Channel<ReleaseInfo?>(batch.size)
+        val jobs = batch.map { (url, type) ->
+            launch(Dispatchers.IO) {
+                val parsed = try {
+                    parseRelease(fetchText(url), type)
+                } catch (_: Exception) {
+                    null
+                }
+                channel.trySend(parsed)
+            }
+        }
+
+        var winner: ReleaseInfo? = null
+        repeat(batch.size) {
+            val res = channel.receive()
+            if (res != null && winner == null) {
+                winner = res
+                jobs.forEach { it.cancel() }
+                return@coroutineScope winner
+            }
+        }
+        null
+    }
+
+    private data class MirrorProbeResult(
+        val url: String,
+        val bytesPerSec: Long
+    )
+
+    /**
+     * Concurrently probes candidate mirrors with a small 64 KB Range request and returns
+     * candidates sorted by real measured throughput (fastest live mirror first).
+     */
+    private suspend fun rankDownloadCandidates(
+        candidates: List<String>,
+        hasCustomProxy: Boolean
+    ): List<String> {
+        if (candidates.size <= 1) return candidates
+        val pinnedFirst = if (hasCustomProxy) listOf(candidates.first()) else emptyList()
+        val toProbe = (if (hasCustomProxy) candidates.drop(1) else candidates).take(5)
+        if (toProbe.isEmpty()) return candidates
+
+        val scored = withTimeoutOrNull(PROBE_OVERALL_CAP_MS) {
+            coroutineScope {
+                toProbe.map { url ->
+                    async(Dispatchers.IO) {
+                        probeMirrorThroughput(url)
+                    }
+                }.awaitAll().filterNotNull()
+            }
+        }.orEmpty()
+
+        val sortedFast = scored
+            .sortedByDescending { it.bytesPerSec }
+            .map { it.url }
+
+        val merged = LinkedHashSet<String>()
+        merged.addAll(pinnedFirst)
+        merged.addAll(sortedFast)
+        merged.addAll(candidates)
+        return merged.toList()
+    }
+
+    private fun probeMirrorThroughput(urlString: String): MirrorProbeResult? {
+        var conn: HttpURLConnection? = null
+        return try {
+            val startNs = System.nanoTime()
+            conn = openConnectionFollowingRedirects(
+                initialUrl = urlString,
+                connectTimeoutMs = PROBE_CONNECT_TIMEOUT_MS,
+                readTimeoutMs = PROBE_READ_TIMEOUT_MS,
+                extraHeaders = mapOf("Range" to "bytes=0-65535")
+            )
+            val code = conn.responseCode
+            if (code !in 200..299 && code != 206) return null
+
+            val buf = ByteArray(16 * 1024)
+            var total = 0L
+            conn.inputStream.use { input ->
+                val deadlineMs = System.currentTimeMillis() + 1_800L
+                while (total < 65_536L && System.currentTimeMillis() < deadlineMs) {
+                    val read = input.read(buf)
+                    if (read <= 0) break
+                    if (total == 0L && read >= 4) {
+                        // Reject HTML error / rate-limit pages immediately
+                        if (buf[0] != 0x50.toByte() || buf[1] != 0x4B.toByte()) {
+                            return null
+                        }
+                    }
+                    total += read
+                }
+            }
+            if (total < 4 * 1024) return null
+            val elapsedMs = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(1L)
+            val bps = (total * 1000L) / elapsedMs
+            MirrorProbeResult(url = urlString, bytesPerSec = bps)
+        } catch (_: Exception) {
+            null
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    private fun evaluateRelease(
+        release: ReleaseInfo,
+        currentVersionName: String,
+        currentVersionCode: Int
+    ): UpdateCheckResult {
+        val hasUpdate = UpdateParser.isNewerVersion(
+            remoteVersionName = release.versionName,
+            remoteVersionCode = release.versionCode,
+            currentVersionName = currentVersionName,
+            currentVersionCode = currentVersionCode
+        )
+        return if (hasUpdate) {
+            UpdateCheckResult.UpdateAvailable(release)
+        } else {
+            UpdateCheckResult.UpToDate(release.versionName)
+        }
+    }
+
+    private fun parseRelease(json: String, type: UpdateSourceType): ReleaseInfo? = when (type) {
+        UpdateSourceType.GITHUB_RELEASES -> UpdateParser.parseGitHubReleaseJson(json)
+        UpdateSourceType.CUSTOM_JSON -> UpdateParser.parseCustomManifestJson(json)
+    }
+
     private suspend fun downloadSingleUrl(
         urlString: String,
+        hostLabel: String,
         tempFile: File,
-        onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit
+        abortOnSlowSpeed: Boolean,
+        onProgress: (DownloadProgress) -> Unit
     ) {
         val connection = openConnectionFollowingRedirects(
             initialUrl = urlString,
@@ -165,20 +354,58 @@ object AppUpdater {
 
             val totalBytes = connection.contentLengthLong
             var downloadedBytes = 0L
-            var lastReportedBytes = -1L
+            var windowStartMs = System.currentTimeMillis()
+            var windowStartBytes = 0L
+            var currentSpeedBps = 0L
+            var slowSinceMs = 0L
+            var lastReportMs = 0L
 
             connection.inputStream.use { input ->
                 FileOutputStream(tempFile).use { output ->
-                    val buffer = ByteArray(16 * 1024)
+                    val buffer = ByteArray(64 * 1024)
                     while (true) {
                         currentCoroutineContext().ensureActive()
                         val read = input.read(buffer)
                         if (read == -1) break
+                        if (downloadedBytes == 0L && read >= 4) {
+                            if (buffer[0] != 0x50.toByte() || buffer[1] != 0x4B.toByte()) {
+                                throw IOException("当前线路返回内容异常，切换下一条线路")
+                            }
+                        }
                         output.write(buffer, 0, read)
                         downloadedBytes += read
-                        if (downloadedBytes - lastReportedBytes >= 64 * 1024 || downloadedBytes == totalBytes) {
-                            lastReportedBytes = downloadedBytes
-                            onProgress(downloadedBytes, totalBytes)
+
+                        val nowMs = System.currentTimeMillis()
+                        val windowElapsed = nowMs - windowStartMs
+                        if (windowElapsed >= 700L) {
+                            val deltaBytes = downloadedBytes - windowStartBytes
+                            currentSpeedBps = (deltaBytes * 1000L) / windowElapsed.coerceAtLeast(1L)
+                            windowStartMs = nowMs
+                            windowStartBytes = downloadedBytes
+
+                            if (abortOnSlowSpeed && downloadedBytes < totalBytes) {
+                                if (currentSpeedBps < SLOW_SPEED_THRESHOLD_BPS) {
+                                    if (slowSinceMs == 0L) {
+                                        slowSinceMs = nowMs
+                                    } else if (nowMs - slowSinceMs >= SLOW_STALL_LIMIT_MS) {
+                                        throw IOException("线路 $hostLabel 速度过慢，正在切换更快线路")
+                                    }
+                                } else {
+                                    slowSinceMs = 0L
+                                }
+                            }
+                        }
+
+                        if (nowMs - lastReportMs >= 250L || (totalBytes > 0 && downloadedBytes == totalBytes)) {
+                            lastReportMs = nowMs
+                            onProgress(
+                                DownloadProgress(
+                                    downloadedBytes = downloadedBytes,
+                                    totalBytes = totalBytes,
+                                    speedBytesPerSec = currentSpeedBps,
+                                    activeHost = hostLabel
+                                )
+                            )
                         }
                     }
                     output.flush()
@@ -214,7 +441,8 @@ object AppUpdater {
     private fun openConnectionFollowingRedirects(
         initialUrl: String,
         connectTimeoutMs: Int,
-        readTimeoutMs: Int
+        readTimeoutMs: Int,
+        extraHeaders: Map<String, String> = emptyMap()
     ): HttpURLConnection {
         var currentUrl = initialUrl
         repeat(MAX_REDIRECTS) {
@@ -225,6 +453,7 @@ object AppUpdater {
                 requestMethod = "GET"
                 setRequestProperty("User-Agent", "BiliSpeed-Android-Updater")
                 setRequestProperty("Accept", "application/vnd.github+json, application/json, */*")
+                extraHeaders.forEach { (k, v) -> setRequestProperty(k, v) }
             }
             val code = conn.responseCode
             if (code in 300..399) {

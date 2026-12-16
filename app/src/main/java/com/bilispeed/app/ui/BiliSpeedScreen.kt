@@ -107,7 +107,10 @@ sealed class UpdateUiState {
     data class Downloading(
         val release: ReleaseInfo,
         val downloadedBytes: Long,
-        val totalBytes: Long
+        val totalBytes: Long,
+        val speedBytesPerSec: Long = 0L,
+        val activeHost: String = "",
+        val statusHint: String = ""
     ) : UpdateUiState()
     data class ReadyToInstall(
         val release: ReleaseInfo,
@@ -192,6 +195,7 @@ fun BiliSpeedScreen(
     onCheckUpdateNow: () -> Unit,
     onStartDownloadUpdate: (ReleaseInfo) -> Unit,
     onCancelDownloadUpdate: () -> Unit,
+    onOpenBrowserDownload: (ReleaseInfo) -> Unit,
     onInstallDownloadedApk: () -> Unit,
     onOpenInstallPermissionSettings: () -> Unit,
     onDismissUpdateDialog: () -> Unit,
@@ -503,6 +507,7 @@ fun BiliSpeedScreen(
             updateState = uiState.updateState,
             onStartDownload = onStartDownloadUpdate,
             onCancelDownload = onCancelDownloadUpdate,
+            onOpenBrowserDownload = onOpenBrowserDownload,
             onInstallApk = onInstallDownloadedApk,
             onOpenPermissionSettings = onOpenInstallPermissionSettings,
             onDismiss = onDismissUpdateDialog
@@ -1501,6 +1506,7 @@ private fun UpdateDialog(
     updateState: UpdateUiState,
     onStartDownload: (ReleaseInfo) -> Unit,
     onCancelDownload: () -> Unit,
+    onOpenBrowserDownload: (ReleaseInfo) -> Unit,
     onInstallApk: () -> Unit,
     onOpenPermissionSettings: () -> Unit,
     onDismiss: () -> Unit
@@ -1550,6 +1556,11 @@ private fun UpdateDialog(
                     is UpdateUiState.Downloading -> {
                         val total = updateState.totalBytes
                         val downloaded = updateState.downloadedBytes
+                        val speedLabel = if (updateState.speedBytesPerSec > 0L) {
+                            " · ${formatRate(updateState.speedBytesPerSec)}"
+                        } else {
+                            ""
+                        }
                         if (total > 0L) {
                             val ratio = (downloaded.toFloat() / total.toFloat()).coerceIn(0f, 1f)
                             LinearProgressIndicator(
@@ -1562,9 +1573,10 @@ private fun UpdateDialog(
                                 trackColor = colors.bgElevated
                             )
                             Text(
-                                text = "已下载 ${formatMb(downloaded)} / ${formatMb(total)}（${(ratio * 100).roundToInt()}%）",
-                                color = colors.textSecondary,
-                                fontSize = 12.sp
+                                text = "已下载 ${formatMb(downloaded)} / ${formatMb(total)}（${(ratio * 100).roundToInt()}%）$speedLabel",
+                                color = colors.textPrimary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium
                             )
                         } else {
                             LinearProgressIndicator(
@@ -1576,9 +1588,16 @@ private fun UpdateDialog(
                                 trackColor = colors.bgElevated
                             )
                             Text(
-                                text = "已下载 ${formatMb(downloaded)}...",
-                                color = colors.textSecondary,
+                                text = updateState.statusHint.ifBlank { "已下载 ${formatMb(downloaded)}$speedLabel..." },
+                                color = colors.textPrimary,
                                 fontSize = 12.sp
+                            )
+                        }
+                        if (updateState.activeHost.isNotBlank()) {
+                            Text(
+                                text = "加速线路：${updateState.activeHost}（低速自动切换）",
+                                color = colors.textSecondary,
+                                fontSize = 11.sp
                             )
                         }
                     }
@@ -1665,8 +1684,15 @@ private fun UpdateDialog(
                     Text("稍后再说", color = colors.textSecondary)
                 }
             } else if (updateState is UpdateUiState.Error && updateState.release != null) {
-                TextButton(onClick = onDismiss) {
-                    Text("关闭", color = colors.textSecondary)
+                TextButton(onClick = { onOpenBrowserDownload(updateState.release) }) {
+                    Text("浏览器下载", color = BiliCyan)
+                }
+            } else if (updateState is UpdateUiState.Downloading) {
+                TextButton(onClick = {
+                    onCancelDownload()
+                    onOpenBrowserDownload(updateState.release)
+                }) {
+                    Text("浏览器下载", color = BiliCyan)
                 }
             }
         }
@@ -1703,6 +1729,12 @@ private fun SettingSwitchRow(
 
 private fun formatMb(bytes: Long): String =
     String.format(Locale.US, "%.2f MB", bytes / (1024f * 1024f))
+
+private fun formatRate(bytesPerSec: Long): String = when {
+    bytesPerSec >= 1024L * 1024L -> String.format(Locale.US, "%.2f MB/s", bytesPerSec / (1024f * 1024f))
+    bytesPerSec >= 1024L -> String.format(Locale.US, "%.0f KB/s", bytesPerSec / 1024f)
+    else -> "${bytesPerSec} B/s"
+}
 
 fun formatSpeed(speed: Float): String {
     val rounded = (speed * 100f).roundToInt() / 100f

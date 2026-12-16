@@ -38,12 +38,12 @@ class UpdateParserTest {
         val candidates = UpdateParser.buildCheckCandidates(endpoint)
 
         assertEquals(
-            "https://gh-proxy.com/https://github.com/jjzz118/BiliSpeed/releases/latest/download/version.json",
+            "https://hk.gh-proxy.org/https://github.com/jjzz118/BiliSpeed/releases/latest/download/version.json",
             candidates[0].first
         )
         assertEquals(UpdateSourceType.CUSTOM_JSON, candidates[0].second)
-        assertTrue(candidates.any { it.first.startsWith("https://hk.gh-proxy.com/") })
-        assertTrue(candidates.any { it.first.startsWith("https://ghfast.top/") })
+        assertTrue(candidates.any { it.first.startsWith("https://cdn.gh-proxy.org/") })
+        assertTrue(candidates.any { it.first.startsWith("https://gh-proxy.org/") })
         assertEquals(
             "https://api.github.com/repos/jjzz118/BiliSpeed/releases/latest",
             candidates.last().first
@@ -57,9 +57,9 @@ class UpdateParserTest {
         val candidates = UpdateParser.buildDownloadCandidates(raw, "https://my-proxy.example.com")
 
         assertEquals("https://my-proxy.example.com/$raw", candidates[0])
-        assertEquals("https://gh-proxy.com/$raw", candidates[1])
-        assertEquals("https://hk.gh-proxy.com/$raw", candidates[2])
-        assertEquals("https://ghfast.top/$raw", candidates[3])
+        assertEquals("https://hk.gh-proxy.org/$raw", candidates[1])
+        assertEquals("https://cdn.gh-proxy.org/$raw", candidates[2])
+        assertEquals("https://gh-proxy.org/$raw", candidates[3])
         assertEquals(raw, candidates.last())
     }
 
