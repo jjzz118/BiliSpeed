@@ -4,7 +4,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -155,30 +154,6 @@ fun FullscreenIcon(color: Color, size: Dp = 17.dp, modifier: Modifier = Modifier
         drawPath(Path().apply { moveTo(p, q - d); lineTo(p, q); lineTo(p + d, q) }, color, style = stroke)
         // Bottom-right
         drawPath(Path().apply { moveTo(q - d, q); lineTo(q, q); lineTo(q, q - d) }, color, style = stroke)
-    }
-}
-
-@Composable
-fun ImmersiveIcon(color: Color, size: Dp = 17.dp, modifier: Modifier = Modifier) {
-    Canvas(modifier = modifier.size(size)) {
-        val w = this.size.width
-        val h = this.size.height
-        val stroke = Stroke(width = w * 0.105f, cap = StrokeCap.Round, join = StrokeJoin.Round)
-        drawRoundRect(
-            color = color,
-            topLeft = Offset(w * 0.14f, h * 0.22f),
-            size = Size(w * 0.72f, h * 0.56f),
-            cornerRadius = CornerRadius(w * 0.14f, w * 0.14f),
-            style = stroke
-        )
-        // Small play triangle inside
-        val tri = Path().apply {
-            moveTo(w * 0.43f, h * 0.38f)
-            lineTo(w * 0.62f, h * 0.50f)
-            lineTo(w * 0.43f, h * 0.62f)
-            close()
-        }
-        drawPath(tri, color = color)
     }
 }
 

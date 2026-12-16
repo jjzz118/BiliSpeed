@@ -216,21 +216,20 @@ object SpeedScriptInjector {
                                 hud.id = 'bilispeed-hold-hud';
                                 hud.style.cssText = [
                                     'position: fixed',
-                                    'top: 22px',
+                                    'top: 10px',
                                     'left: 50%',
                                     'transform: translateX(-50%)',
                                     'z-index: 2147483647',
-                                    'background: rgba(15, 17, 23, 0.72)',
-                                    'backdrop-filter: blur(10px)',
-                                    '-webkit-backdrop-filter: blur(10px)',
-                                    'color: #FFFFFF',
-                                    'border: 1px solid rgba(251, 114, 153, 0.65)',
+                                    'background: rgba(0, 0, 0, 0.44)',
+                                    'backdrop-filter: blur(6px)',
+                                    '-webkit-backdrop-filter: blur(6px)',
+                                    'color: rgba(255, 255, 255, 0.92)',
+                                    'border: 1px solid rgba(255, 255, 255, 0.16)',
                                     'border-radius: 999px',
-                                    'padding: 6px 16px',
-                                    'font-size: 13px',
+                                    'padding: 3px 10px',
+                                    'font-size: 11px',
                                     'font-weight: 600',
-                                    'letter-spacing: 0.4px',
-                                    'box-shadow: 0 6px 20px rgba(0,0,0,0.35)',
+                                    'letter-spacing: 0.3px',
                                     'pointer-events: none',
                                     'user-select: none',
                                     'white-space: nowrap'
@@ -239,7 +238,7 @@ object SpeedScriptInjector {
                             if (hud.parentNode !== host) {
                                 host.appendChild(hud);
                             }
-                            hud.textContent = '▶▶ ' + formatSpeedLabel(speedVal) + ' 极速播放中';
+                            hud.textContent = '▶▶ ' + formatSpeedLabel(speedVal);
                             hud.style.display = 'block';
                         } catch (_) {}
                     }
@@ -507,34 +506,74 @@ object SpeedScriptInjector {
     }
 
     /**
-     * Triggers fullscreen playback directly via Bilibili's player button or standard Fullscreen API.
+     * Toggles true edge-to-edge web-fullscreen for Bilibili without relying on Chromium's
+     * user-gesture-restricted requestFullscreen() API (which fails when invoked from native UI).
      */
-    fun buildRequestFullscreenScript(): String = """
+    fun buildSetNativeFullscreenScript(enabled: Boolean): String = """
         (function() {
             try {
-                var btn = document.querySelector('.bpx-player-ctrl-full, .squirtle-video-fullscreen, .mplayer-fullscreen-btn, [aria-label="全屏"]');
-                if (btn) {
-                    btn.click();
-                    return;
+                var styleId = 'bilispeed-native-full-style';
+                if (!document.getElementById(styleId)) {
+                    var style = document.createElement('style');
+                    style.id = styleId;
+                    style.textContent = [
+                        'html.bilispeed-native-full, html.bilispeed-native-full body {',
+                        '  overflow: hidden !important;',
+                        '  background: #000 !important;',
+                        '}',
+                        'html.bilispeed-native-full #bilibili-player,',
+                        'html.bilispeed-native-full .bpx-player-container,',
+                        'html.bilispeed-native-full .mplayer,',
+                        'html.bilispeed-native-full .player-container {',
+                        '  position: fixed !important;',
+                        '  top: 0 !important;',
+                        '  left: 0 !important;',
+                        '  right: 0 !important;',
+                        '  bottom: 0 !important;',
+                        '  width: 100vw !important;',
+                        '  height: 100vh !important;',
+                        '  max-width: 100vw !important;',
+                        '  max-height: 100vh !important;',
+                        '  margin: 0 !important;',
+                        '  padding: 0 !important;',
+                        '  z-index: 2147483640 !important;',
+                        '  background: #000 !important;',
+                        '}',
+                        'html.bilispeed-native-full .bpx-player-video-area,',
+                        'html.bilispeed-native-full .bpx-player-video-wrap,',
+                        'html.bilispeed-native-full .mplayer-video-wrap {',
+                        '  width: 100% !important;',
+                        '  height: 100% !important;',
+                        '}',
+                        'html.bilispeed-native-full video {',
+                        '  width: 100% !important;',
+                        '  height: 100% !important;',
+                        '  object-fit: contain !important;',
+                        '}'
+                    ].join('\n');
+                    (document.head || document.documentElement).appendChild(style);
                 }
-                var list = [];
-                if (window.__biliSpeedCollectMedia) {
-                    window.__biliSpeedCollectMedia(document, list);
-                } else {
-                    list = Array.prototype.slice.call(document.querySelectorAll('video'));
-                }
-                var target = null;
-                for (var i = 0; i < list.length; i++) {
-                    if (list[i].tagName === 'VIDEO') {
-                        target = list[i];
-                        break;
+
+                var root = document.documentElement;
+                var webBtn = document.querySelector('.bpx-player-ctrl-web');
+                var container = document.querySelector('.bpx-player-container');
+                var isWebFull = !!(
+                    (container && container.getAttribute('data-screen') === 'web') ||
+                    (document.body && document.body.classList.contains('webscreen-fix'))
+                );
+
+                if ($enabled) {
+                    if (root) root.classList.add('bilispeed-native-full');
+                    if (webBtn && !isWebFull) {
+                        webBtn.click();
                     }
-                }
-                if (target) {
-                    var container = target.closest('.bpx-player-container, .bpx-player-video-area, .mplayer') || target;
-                    if (container.requestFullscreen) container.requestFullscreen();
-                    else if (container.webkitRequestFullscreen) container.webkitRequestFullscreen();
-                    else if (target.webkitEnterFullscreen) target.webkitEnterFullscreen();
+                    window.dispatchEvent(new Event('resize'));
+                } else {
+                    if (root) root.classList.remove('bilispeed-native-full');
+                    if (webBtn && isWebFull) {
+                        webBtn.click();
+                    }
+                    window.dispatchEvent(new Event('resize'));
                 }
             } catch (_) {}
         })();

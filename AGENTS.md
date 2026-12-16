@@ -27,5 +27,9 @@ Development and architecture notes for contributors and AI coding assistants wor
 ## Release & Security Rules
 
 - **Automated CI Release**: `.github/workflows/release.yml` reads `versionName` and `versionCode` from `app/build.gradle.kts` on push to `main`/`master`. If `v<versionName>` does not yet exist in GitHub Releases, CI runs tests, builds the signed Release APK using repository Secrets, generates `version.json`, and publishes both assets automatically.
-- **Release Versioning**: Increment `versionCode` and update `versionName` in `app/build.gradle.kts` whenever cutting a new release.
+- **Mandatory Release Checklist (Every Version Update)**:
+  1. Increment `versionCode` (+1) and bump `versionName` using SemVer (`x.y.z`) in `app/build.gradle.kts`.
+  2. Run `testDebugUnitTest` and `assembleRelease` (or `.\build-release.ps1`) and verify zero build errors/warnings.
+  3. Update `README.md` whenever user-facing features or usage flows change; update `AGENTS.md` and unit tests whenever architecture, permissions, or core parsing logic changes.
+  4. Provide ready-to-copy GitHub Desktop **Summary** (`feat:`/`fix:`/`chore:`) and bulleted **Description** (`### 更新内容`) matching the release changes.
 - **Never Commit Secrets**: `keystore/`, `*.jks`, `keystore.properties`, and `local.properties` are gitignored and must never be committed.

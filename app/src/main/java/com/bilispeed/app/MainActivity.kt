@@ -18,6 +18,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -30,6 +31,7 @@ import com.bilispeed.app.ui.BiliSpeedScreen
 import com.bilispeed.app.ui.PlayerUiState
 import com.bilispeed.app.ui.UpdateUiState
 import com.bilispeed.app.ui.theme.BiliSpeedTheme
+import com.bilispeed.app.ui.theme.LocalBiliColors
 import com.bilispeed.app.update.AppUpdater
 import com.bilispeed.app.update.ReleaseInfo
 import com.bilispeed.app.update.UpdateCheckResult
@@ -70,6 +72,8 @@ class MainActivity : ComponentActivity() {
             preservePitch = prefs.preservePitch,
             keepScreenOn = prefs.keepScreenOn,
             autoDetectClipboard = prefs.autoDetectClipboard,
+            themeMode = prefs.themeMode,
+            fullscreenBadgeMode = prefs.fullscreenBadgeMode,
             updateSource = prefs.updateSource,
             downloadProxyPrefix = prefs.downloadProxyPrefix,
             autoCheckUpdate = prefs.autoCheckUpdate
@@ -85,6 +89,7 @@ class MainActivity : ComponentActivity() {
                 override fun handleOnBackPressed() {
                     when {
                         uiState.isFullscreen -> exitFullscreen()
+                        uiState.isNativeFullscreen -> exitNativeFullscreen()
                         uiState.immersiveMode -> uiState = uiState.copy(immersiveMode = false)
                         webView.canGoBack() -> webView.goBack()
                         else -> {
@@ -104,7 +109,14 @@ class MainActivity : ComponentActivity() {
         }
 
         setContent {
-            BiliSpeedTheme {
+            BiliSpeedTheme(themeMode = uiState.themeMode) {
+                val colors = LocalBiliColors.current
+                SideEffect {
+                    val controller = WindowCompat.getInsetsController(window, window.decorView)
+                    val lightIcons = !colors.isDark && !uiState.isFullscreen && !uiState.isNativeFullscreen
+                    controller.isAppearanceLightStatusBars = lightIcons
+                    controller.isAppearanceLightNavigationBars = lightIcons
+                }
                 BiliSpeedScreen(
                     uiState = uiState,
                     webView = webView,
@@ -133,12 +145,23 @@ class MainActivity : ComponentActivity() {
                         webView.evaluateJavascript(SpeedScriptInjector.buildSeekScript(delta), null)
                     },
                     onRequestFullscreen = {
-                        webView.evaluateJavascript(SpeedScriptInjector.buildRequestFullscreenScript(), null)
+                        if (uiState.isNativeFullscreen) exitNativeFullscreen() else enterNativeFullscreen()
+                    },
+                    onExitNativeFullscreen = {
+                        exitNativeFullscreen()
                     },
                     onToggleImmersiveMode = {
                         uiState = uiState.copy(immersiveMode = !uiState.immersiveMode)
                     },
                     onToggleDesktopMode = { toggleDesktopMode() },
+                    onThemeModeChange = { mode ->
+                        prefs.themeMode = mode
+                        uiState = uiState.copy(themeMode = mode)
+                    },
+                    onFullscreenBadgeModeChange = { mode ->
+                        prefs.fullscreenBadgeMode = mode
+                        uiState = uiState.copy(fullscreenBadgeMode = mode)
+                    },
                     onToggleLockSpeed = { enabled ->
                         prefs.lockSpeed = enabled
                         uiState = uiState.copy(lockSpeed = enabled)
@@ -226,6 +249,7 @@ class MainActivity : ComponentActivity() {
         val url = extractUrlFromIntent(intent)
         if (!url.isNullOrBlank()) {
             if (uiState.isFullscreen) exitFullscreen()
+            if (uiState.isNativeFullscreen) exitNativeFullscreen()
             loadUrl(url)
         }
     }
@@ -233,7 +257,7 @@ class MainActivity : ComponentActivity() {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) {
-            if (uiState.isFullscreen) {
+            if (uiState.isFullscreen || uiState.isNativeFullscreen) {
                 hideSystemBars()
             }
             if (uiState.autoDetectClipboard) {
@@ -402,9 +426,25 @@ class MainActivity : ComponentActivity() {
             isFullscreen = false,
             fullscreenView = null
         )
+        if (!uiState.isNativeFullscreen) {
+            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            showSystemBars()
+        }
+        cb?.onCustomViewHidden()
+    }
+
+    private fun enterNativeFullscreen() {
+        uiState = uiState.copy(isNativeFullscreen = true)
+        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        hideSystemBars()
+        webView.evaluateJavascript(SpeedScriptInjector.buildSetNativeFullscreenScript(true), null)
+    }
+
+    private fun exitNativeFullscreen() {
+        uiState = uiState.copy(isNativeFullscreen = false)
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         showSystemBars()
-        cb?.onCustomViewHidden()
+        webView.evaluateJavascript(SpeedScriptInjector.buildSetNativeFullscreenScript(false), null)
     }
 
     private fun hideSystemBars() {

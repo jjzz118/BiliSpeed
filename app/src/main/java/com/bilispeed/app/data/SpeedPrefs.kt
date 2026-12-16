@@ -55,12 +55,28 @@ class SpeedPrefs(context: Context) {
         get() = prefs.getBoolean(KEY_AUTO_CHECK_UPDATE, true)
         set(value) = prefs.edit().putBoolean(KEY_AUTO_CHECK_UPDATE, value).apply()
 
+    var themeMode: Int
+        get() = prefs.getInt(KEY_THEME_MODE, THEME_SYSTEM).coerceIn(THEME_SYSTEM, THEME_DARK)
+        set(value) = prefs.edit().putInt(KEY_THEME_MODE, value.coerceIn(THEME_SYSTEM, THEME_DARK)).apply()
+
+    var fullscreenBadgeMode: Int
+        get() = prefs.getInt(KEY_FULLSCREEN_BADGE_MODE, BADGE_AUTO_EDGE).coerceIn(BADGE_AUTO_EDGE, BADGE_HIDDEN)
+        set(value) = prefs.edit().putInt(KEY_FULLSCREEN_BADGE_MODE, value.coerceIn(BADGE_AUTO_EDGE, BADGE_HIDDEN)).apply()
+
     companion object {
         const val MIN_SPEED = 0.25f
         const val MAX_SPEED = 8.0f
         const val DEFAULT_SPEED = 2.5f
         const val DEFAULT_BOOST_SPEED = 4.0f
         const val DEFAULT_UPDATE_SOURCE = "jjzz118/BiliSpeed"
+
+        const val THEME_SYSTEM = 0
+        const val THEME_LIGHT = 1
+        const val THEME_DARK = 2
+
+        const val BADGE_AUTO_EDGE = 0
+        const val BADGE_ALWAYS = 1
+        const val BADGE_HIDDEN = 2
 
         val PRESET_SPEEDS = listOf(1.0f, 1.5f, 2.0f, 2.5f, 3.0f, 3.5f, 4.0f, 5.0f)
         val BOOST_PRESET_SPEEDS = listOf(2.0f, 2.5f, 3.0f, 3.5f, 4.0f, 5.0f, 6.0f)
@@ -77,5 +93,7 @@ class SpeedPrefs(context: Context) {
         private const val KEY_UPDATE_SOURCE = "update_source"
         private const val KEY_DOWNLOAD_PROXY = "download_proxy"
         private const val KEY_AUTO_CHECK_UPDATE = "auto_check_update"
+        private const val KEY_THEME_MODE = "theme_mode"
+        private const val KEY_FULLSCREEN_BADGE_MODE = "fullscreen_badge_mode"
     }
 }
