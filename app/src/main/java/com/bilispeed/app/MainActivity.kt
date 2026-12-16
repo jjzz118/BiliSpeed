@@ -76,6 +76,10 @@ class MainActivity : ComponentActivity() {
             autoDetectClipboard = prefs.autoDetectClipboard,
             themeMode = prefs.themeMode,
             fullscreenBadgeMode = prefs.fullscreenBadgeMode,
+            subtitleBottomPx = prefs.subtitleBottomPx,
+            subtitleBgAlpha = prefs.subtitleBgAlpha,
+            subtitleFontScale = prefs.subtitleFontScale,
+            videoFillCover = prefs.videoFillCover,
             updateSource = prefs.updateSource,
             downloadProxyPrefix = prefs.downloadProxyPrefix,
             autoCheckUpdate = prefs.autoCheckUpdate
@@ -165,6 +169,39 @@ class MainActivity : ComponentActivity() {
                     },
                     onSelectSubtitle = { index ->
                         webView.evaluateJavascript(SpeedScriptInjector.buildSelectSubtitleScript(index), null)
+                    },
+                    onSubtitleBottomPxChange = { px ->
+                        val clamped = px.coerceIn(0, 180)
+                        prefs.subtitleBottomPx = clamped
+                        uiState = uiState.copy(subtitleBottomPx = clamped)
+                        pushSpeedConfigToPage()
+                    },
+                    onSubtitleBgAlphaChange = { alpha ->
+                        val clamped = alpha.coerceIn(0f, 0.85f)
+                        prefs.subtitleBgAlpha = clamped
+                        uiState = uiState.copy(subtitleBgAlpha = clamped)
+                        pushSpeedConfigToPage()
+                    },
+                    onSubtitleFontScaleChange = { scale ->
+                        val clamped = scale.coerceIn(0.75f, 1.5f)
+                        prefs.subtitleFontScale = clamped
+                        uiState = uiState.copy(subtitleFontScale = clamped)
+                        pushSpeedConfigToPage()
+                    },
+                    onToggleVideoFillCover = {
+                        val next = !uiState.videoFillCover
+                        prefs.videoFillCover = next
+                        uiState = uiState.copy(videoFillCover = next)
+                        pushSpeedConfigToPage()
+                    },
+                    onFsControlsVisibleChange = { visible ->
+                        webView.evaluateJavascript(SpeedScriptInjector.buildSetFsControlsVisibleScript(visible), null)
+                    },
+                    onSelectEpisode = { index ->
+                        webView.evaluateJavascript(SpeedScriptInjector.buildSelectEpisodeScript(index), null)
+                    },
+                    onNextEpisode = {
+                        webView.evaluateJavascript(SpeedScriptInjector.buildNextEpisodeScript(), null)
                     },
                     getBrightness = { readCurrentBrightness() },
                     setBrightness = { fraction -> applyScreenBrightness(fraction) },
@@ -546,7 +583,11 @@ class MainActivity : ComponentActivity() {
                 longPressBoostEnabled = uiState.longPressBoostEnabled,
                 lockSpeed = uiState.lockSpeed,
                 preservePitch = uiState.preservePitch,
-                blockAppPrompts = uiState.blockAppPrompts
+                blockAppPrompts = uiState.blockAppPrompts,
+                subtitleBottomPx = uiState.subtitleBottomPx,
+                subtitleBgAlpha = uiState.subtitleBgAlpha,
+                subtitleFontScale = uiState.subtitleFontScale,
+                videoFillCover = uiState.videoFillCover
             ),
             null
         )
@@ -560,7 +601,11 @@ class MainActivity : ComponentActivity() {
                 longPressBoostEnabled = uiState.longPressBoostEnabled,
                 lockSpeed = uiState.lockSpeed,
                 preservePitch = uiState.preservePitch,
-                blockAppPrompts = uiState.blockAppPrompts
+                blockAppPrompts = uiState.blockAppPrompts,
+                subtitleBottomPx = uiState.subtitleBottomPx,
+                subtitleBgAlpha = uiState.subtitleBgAlpha,
+                subtitleFontScale = uiState.subtitleFontScale,
+                videoFillCover = uiState.videoFillCover
             ),
             null
         )

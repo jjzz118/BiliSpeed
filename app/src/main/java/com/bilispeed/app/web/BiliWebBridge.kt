@@ -14,6 +14,12 @@ data class SubtitleOption(
     val active: Boolean
 )
 
+data class EpisodeOption(
+    val index: Int,
+    val label: String,
+    val active: Boolean
+)
+
 data class MediaPlaybackState(
     val hasVideo: Boolean = false,
     val isPlaying: Boolean = false,
@@ -28,7 +34,9 @@ data class MediaPlaybackState(
     val hasSubtitles: Boolean = false,
     val subtitleEnabled: Boolean = false,
     val currentSubtitleLabel: String = "",
-    val subtitles: List<SubtitleOption> = emptyList()
+    val subtitles: List<SubtitleOption> = emptyList(),
+    val hasNextEpisode: Boolean = false,
+    val episodes: List<EpisodeOption> = emptyList()
 )
 
 class BiliWebBridge(
@@ -49,10 +57,19 @@ class BiliWebBridge(
         hasSubtitles: Boolean,
         subtitleEnabled: Boolean,
         currentSubtitleLabel: String,
-        subtitlesSerialized: String
+        subtitlesSerialized: String,
+        hasNextEpisode: Boolean,
+        episodesSerialized: String
     ) {
-        val qualities = parseQualities(qualitiesSerialized)
-        val subtitles = parseSubtitles(subtitlesSerialized)
+        val qualities = parseOptions(qualitiesSerialized) { idx, label, active ->
+            QualityOption(idx, label, active)
+        }
+        val subtitles = parseOptions(subtitlesSerialized) { idx, label, active ->
+            SubtitleOption(idx, label, active)
+        }
+        val episodes = parseOptions(episodesSerialized) { idx, label, active ->
+            EpisodeOption(idx, label, active)
+        }
         onStateUpdate(
             MediaPlaybackState(
                 hasVideo = hasVideo,
@@ -68,12 +85,17 @@ class BiliWebBridge(
                 hasSubtitles = hasSubtitles || subtitles.isNotEmpty(),
                 subtitleEnabled = subtitleEnabled,
                 currentSubtitleLabel = currentSubtitleLabel.trim(),
-                subtitles = subtitles
+                subtitles = subtitles,
+                hasNextEpisode = hasNextEpisode || episodes.size > 1,
+                episodes = episodes
             )
         )
     }
 
-    private fun parseQualities(serialized: String): List<QualityOption> {
+    private fun <T> parseOptions(
+        serialized: String,
+        builder: (Int, String, Boolean) -> T
+    ): List<T> {
         if (serialized.isBlank()) return emptyList()
         return serialized.split("||").mapNotNull { entry ->
             val parts = entry.split("::")
@@ -82,20 +104,7 @@ class BiliWebBridge(
             val label = parts[1].trim()
             if (label.isEmpty()) return@mapNotNull null
             val active = parts[2] == "1"
-            QualityOption(index = idx, label = label, active = active)
-        }
-    }
-
-    private fun parseSubtitles(serialized: String): List<SubtitleOption> {
-        if (serialized.isBlank()) return emptyList()
-        return serialized.split("||").mapNotNull { entry ->
-            val parts = entry.split("::")
-            if (parts.size < 3) return@mapNotNull null
-            val idx = parts[0].toIntOrNull() ?: return@mapNotNull null
-            val label = parts[1].trim()
-            if (label.isEmpty()) return@mapNotNull null
-            val active = parts[2] == "1"
-            SubtitleOption(index = idx, label = label, active = active)
+            builder(idx, label, active)
         }
     }
 }

@@ -10,23 +10,22 @@ object SpeedScriptInjector {
     const val DESKTOP_USER_AGENT =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
-    /**
-     * Installs or updates:
-     * 1. Persistent playbackRate + pitch preservation across Shadow DOM & iframes
-     * 2. Rich media telemetry bridge (time, duration, buffer, danmaku, quality options) for our custom fullscreen UI
-     * 3. Complete suppression of Bilibili's built-in fullscreen chrome so our native player UI owns fullscreen 100%
-     * 4. Portrait video long-press boost + desktop homepage 1100px symmetrical centering
-     */
     fun buildInitAndApplyScript(
         speed: Float,
         boostSpeed: Float,
         longPressBoostEnabled: Boolean,
         lockSpeed: Boolean,
         preservePitch: Boolean,
-        blockAppPrompts: Boolean
+        blockAppPrompts: Boolean,
+        subtitleBottomPx: Int,
+        subtitleBgAlpha: Float,
+        subtitleFontScale: Float,
+        videoFillCover: Boolean
     ): String {
         val speedStr = String.format(Locale.US, "%.2f", speed)
         val boostStr = String.format(Locale.US, "%.2f", boostSpeed)
+        val bgAlphaStr = String.format(Locale.US, "%.2f", subtitleBgAlpha)
+        val fontScaleStr = String.format(Locale.US, "%.2f", subtitleFontScale)
         return """
             (function() {
                 try {
@@ -36,7 +35,11 @@ object SpeedScriptInjector {
                         longPressBoost: $longPressBoostEnabled,
                         lock: $lockSpeed,
                         preservePitch: $preservePitch,
-                        blockAppPrompts: $blockAppPrompts
+                        blockAppPrompts: $blockAppPrompts,
+                        subBottomPx: $subtitleBottomPx,
+                        subBgAlpha: $bgAlphaStr,
+                        subFontScale: $fontScaleStr,
+                        videoFillCover: $videoFillCover
                     };
 
                     if (typeof window.__biliSpeedBoosting !== 'boolean') {
@@ -45,8 +48,8 @@ object SpeedScriptInjector {
                     if (typeof window.__biliSpeedNativeFsActive !== 'boolean') {
                         window.__biliSpeedNativeFsActive = false;
                     }
-                    if (typeof window.__biliSpeedDanmakuVisible !== 'boolean') {
-                        window.__biliSpeedDanmakuVisible = true;
+                    if (typeof window.__biliSpeedFsControlsVisible !== 'boolean') {
+                        window.__biliSpeedFsControlsVisible = false;
                     }
 
                     function getActiveTargetSpeed() {
@@ -100,6 +103,26 @@ object SpeedScriptInjector {
                         return { primary: primary, count: list.length };
                     }
 
+                    function findDanmakuCheckbox() {
+                        return document.querySelector(
+                            '.bpx-player-dm-switch input[type="checkbox"], ' +
+                            '.bui-danmaku-switch-input, ' +
+                            '.bpx-player-dm-root input[type="checkbox"]'
+                        );
+                    }
+
+                    function readDanmakuEnabled() {
+                        try {
+                            var hiddenByUs = !!(document.documentElement && document.documentElement.classList.contains('bilispeed-hide-danmaku'));
+                            if (hiddenByUs) return false;
+                            var cb = findDanmakuCheckbox();
+                            if (cb) return !!cb.checked;
+                            return true;
+                        } catch (_) {
+                            return true;
+                        }
+                    }
+
                     function readQualityInfo() {
                         var currentLabel = '';
                         var items = [];
@@ -132,7 +155,7 @@ object SpeedScriptInjector {
                         var items = [];
                         try {
                             var btn = document.querySelector('.bpx-player-ctrl-subtitle');
-                            if (btn && getComputedStyle(btn).display !== 'none') {
+                            if (btn) {
                                 hasSub = true;
                             }
                             var nodes = document.querySelectorAll('.bpx-player-ctrl-subtitle-language-item');
@@ -171,6 +194,49 @@ object SpeedScriptInjector {
                             currentLabel: currentLabel,
                             serialized: items.join('||')
                         };
+                    }
+
+                    function findEpisodeNodes() {
+                        var selectors = [
+                            '.bpx-player-ctrl-eplist-menu-item',
+                            '.video-pod__list .video-pod__item',
+                            '.multip .cur-list .list-box li',
+                            '.video-episode-card',
+                            '.ep-list-wrapper .ep-item'
+                        ];
+                        for (var s = 0; s < selectors.length; s++) {
+                            var found = document.querySelectorAll(selectors[s]);
+                            if (found && found.length > 1) {
+                                return { selector: selectors[s], nodes: found };
+                            }
+                        }
+                        return { selector: '', nodes: [] };
+                    }
+
+                    function readEpisodeInfo() {
+                        var hasNext = false;
+                        var items = [];
+                        try {
+                            var nextBtn = document.querySelector('.bpx-player-ctrl-next');
+                            if (nextBtn) hasNext = true;
+                            var ep = findEpisodeNodes();
+                            var limit = Math.min(ep.nodes.length, 80);
+                            for (var i = 0; i < limit; i++) {
+                                var n = ep.nodes[i];
+                                var titleEl = n.querySelector('.title, .part, .ep-title, .video-episode-card__info-title') || n;
+                                var label = (titleEl.textContent || '').replace(/\s+/g, ' ').trim();
+                                var active = n.classList.contains('bpx-state-active') ||
+                                    n.classList.contains('on') ||
+                                    n.classList.contains('active') ||
+                                    n.getAttribute('data-active') === 'true' ||
+                                    !!n.querySelector('.active, .playing-gif, .stat-playing');
+                                if (label) {
+                                    items.push(i + '::' + label.replace(/\|\||::/g, '').slice(0, 48) + '::' + (active ? '1' : '0'));
+                                }
+                            }
+                            if (items.length > 1) hasNext = true;
+                        } catch (_) {}
+                        return { hasNext: hasNext, serialized: items.join('||') };
                     }
 
                     function applyPitch(media, preserve) {
@@ -234,6 +300,7 @@ object SpeedScriptInjector {
                                 } catch (_) {}
                                 var qInfo = readQualityInfo();
                                 var sInfo = readSubtitleInfo();
+                                var eInfo = readEpisodeInfo();
                                 window.BiliSpeedBridge.onMediaState(
                                     true,
                                     !primary.paused && !primary.ended,
@@ -242,17 +309,86 @@ object SpeedScriptInjector {
                                     ct,
                                     isFinite(dur) ? dur : 0,
                                     isFinite(bufEnd) ? bufEnd : 0,
-                                    !!window.__biliSpeedDanmakuVisible,
+                                    readDanmakuEnabled(),
                                     qInfo.currentLabel,
                                     qInfo.serialized,
                                     sInfo.hasSub,
                                     sInfo.enabled,
                                     sInfo.currentLabel,
-                                    sInfo.serialized
+                                    sInfo.serialized,
+                                    eInfo.hasNext,
+                                    eInfo.serialized
                                 );
                             } else {
-                                window.BiliSpeedBridge.onMediaState(false, false, 1.0, 0, 0, 0, 0, true, '', '', false, false, '', '');
+                                window.BiliSpeedBridge.onMediaState(false, false, 1.0, 0, 0, 0, 0, true, '', '', false, false, '', '', false, '');
                             }
+                        } catch (_) {}
+                    }
+
+                    function applyDynamicSubtitleAndVideoStyle() {
+                        try {
+                            var cfg = window.__biliSpeedCfg;
+                            if (!cfg) return;
+                            var styleId = 'bilispeed-subtitle-custom-style';
+                            var style = document.getElementById(styleId);
+                            if (!style) {
+                                style = document.createElement('style');
+                                style.id = styleId;
+                                (document.head || document.documentElement).appendChild(style);
+                            }
+
+                            var baseBottom = (typeof cfg.subBottomPx === 'number' && !isNaN(cfg.subBottomPx))
+                                ? Math.max(0, Math.min(180, cfg.subBottomPx))
+                                : 16;
+                            var effectiveBottom = (window.__biliSpeedNativeFsActive && window.__biliSpeedFsControlsVisible)
+                                ? Math.max(baseBottom, 96)
+                                : baseBottom;
+                            var alpha = (typeof cfg.subBgAlpha === 'number' && !isNaN(cfg.subBgAlpha))
+                                ? Math.max(0, Math.min(0.85, cfg.subBgAlpha))
+                                : 0;
+                            var scale = (typeof cfg.subFontScale === 'number' && !isNaN(cfg.subFontScale))
+                                ? Math.max(0.75, Math.min(1.5, cfg.subFontScale))
+                                : 1.0;
+                            var outlineShadow = alpha < 0.35
+                                ? '0 1px 3px rgba(0,0,0,0.95), 0 0 6px rgba(0,0,0,0.85), 1px 0 1px rgba(0,0,0,0.9), -1px 0 1px rgba(0,0,0,0.9), 0 -1px 1px rgba(0,0,0,0.9)'
+                                : '0 1px 2px rgba(0,0,0,0.75)';
+                            var fitMode = cfg.videoFillCover ? 'cover' : 'contain';
+
+                            style.textContent = [
+                                '/* Custom fullscreen subtitle positioning, smooth control-bar avoidance, transparent background & scaling */',
+                                'html.bilispeed-custom-fs .bpx-player-subtitle-wrap,',
+                                ':fullscreen .bpx-player-subtitle-wrap,',
+                                ':-webkit-full-screen .bpx-player-subtitle-wrap {',
+                                '  pointer-events: none !important;',
+                                '  z-index: 20 !important;',
+                                '}',
+                                'html.bilispeed-custom-fs .bpx-player-subtitle-panel-major-group,',
+                                ':fullscreen .bpx-player-subtitle-panel-major-group,',
+                                ':-webkit-full-screen .bpx-player-subtitle-panel-major-group {',
+                                '  bottom: ' + effectiveBottom + 'px !important;',
+                                '  top: auto !important;',
+                                '  left: 50% !important;',
+                                '  transform: translateX(-50%) scale(' + scale.toFixed(2) + ') !important;',
+                                '  transform-origin: bottom center !important;',
+                                '  transition: bottom 0.22s cubic-bezier(0.2, 0.85, 0.25, 1), transform 0.2s ease !important;',
+                                '}',
+                                '.bpx-player-subtitle-panel-text,',
+                                '.bpx-player-subtitle-panel-text span {',
+                                '  background: rgba(0, 0, 0, ' + alpha.toFixed(2) + ') !important;',
+                                '  background-color: rgba(0, 0, 0, ' + alpha.toFixed(2) + ') !important;',
+                                '  text-shadow: ' + outlineShadow + ' !important;',
+                                '  border-radius: ' + (alpha > 0.02 ? '6px' : '0px') + ' !important;',
+                                '  padding: ' + (alpha > 0.02 ? '2px 8px' : '1px 4px') + ' !important;',
+                                '}',
+                                '/* Fullscreen video aspect fill (contain vs cover) */',
+                                'html.bilispeed-custom-fs video,',
+                                ':fullscreen video,',
+                                ':-webkit-full-screen video {',
+                                '  object-fit: ' + fitMode + ' !important;',
+                                '  width: 100% !important;',
+                                '  height: 100% !important;',
+                                '}'
+                            ].join('\n');
                         } catch (_) {}
                     }
 
@@ -269,7 +405,7 @@ object SpeedScriptInjector {
                                 '  -webkit-touch-callout: none !important;',
                                 '  -webkit-tap-highlight-color: transparent !important;',
                                 '}',
-                                '/* Completely suppress Bilibili native controls when our custom fullscreen player is active */',
+                                '/* Truly remove Bilibili built-in fullscreen controls from layout (display: none) while keeping video, danmaku & subtitles intact */',
                                 'html.bilispeed-custom-fs .bpx-player-control-wrap,',
                                 'html.bilispeed-custom-fs .bpx-player-control-bottom,',
                                 'html.bilispeed-custom-fs .bpx-player-top-wrap,',
@@ -299,7 +435,19 @@ object SpeedScriptInjector {
                                 ':-webkit-full-screen .bpx-player-contextmenu,',
                                 ':-webkit-full-screen .bpx-player-toast-wrap,',
                                 ':-webkit-full-screen .bpx-player-sending-area,',
-                                ':-webkit-full-screen .bpx-player-shadow-progress-area,',
+                                ':-webkit-full-screen .bpx-player-shadow-progress-area {',
+                                '  display: none !important;',
+                                '  pointer-events: none !important;',
+                                '}',
+                                '/* Ensure danmaku canvas/layer stays cleanly rendered in fullscreen when not muted */',
+                                'html.bilispeed-custom-fs:not(.bilispeed-hide-danmaku) .bpx-player-dm-wrap,',
+                                'html.bilispeed-custom-fs:not(.bilispeed-hide-danmaku) .bpx-player-row-dm-wrap,',
+                                'html.bilispeed-custom-fs:not(.bilispeed-hide-danmaku) .bpx-player-dm-canvas {',
+                                '  display: block !important;',
+                                '  opacity: 1 !important;',
+                                '  visibility: visible !important;',
+                                '  pointer-events: none !important;',
+                                '}',
                                 'html.bilispeed-holding .bpx-player-control-wrap,',
                                 'html.bilispeed-holding .bpx-player-control-bottom,',
                                 'html.bilispeed-holding .bpx-player-top-wrap,',
@@ -316,7 +464,9 @@ object SpeedScriptInjector {
                                 '  transition: none !important;',
                                 '}',
                                 '/* Custom danmaku & subtitle visibility toggles */',
+                                'html.bilispeed-hide-danmaku .bpx-player-dm-wrap,',
                                 'html.bilispeed-hide-danmaku .bpx-player-row-dm-wrap,',
+                                'html.bilispeed-hide-danmaku .bpx-player-dm-canvas,',
                                 'html.bilispeed-hide-danmaku .b-danmaku,',
                                 'html.bilispeed-hide-danmaku .mplayer-danmaku {',
                                 '  opacity: 0 !important;',
@@ -327,7 +477,7 @@ object SpeedScriptInjector {
                                 '  opacity: 0 !important;',
                                 '  visibility: hidden !important;',
                                 '}',
-                                '/* Desktop Bilibili homepage: sync body & feed min-width to header (1100px) so 0px right gutter, without touching scroll */',
+                                '/* Desktop Bilibili homepage: sync body & feed min-width to header (1100px) so 0px right gutter */',
                                 'html.bilispeed-desktop-home body,',
                                 'html.bilispeed-desktop-home #i_cecream,',
                                 'html.bilispeed-desktop-home .bili-feed4 {',
@@ -376,6 +526,8 @@ object SpeedScriptInjector {
                                 document.documentElement.classList.toggle('bilispeed-desktop-home', isDesktopHome);
                             }
                         } catch (_) {}
+
+                        applyDynamicSubtitleAndVideoStyle();
 
                         var styleId = 'bilispeed-clean-style';
                         var existing = document.getElementById(styleId);
@@ -661,6 +813,9 @@ object SpeedScriptInjector {
 
                     window.__biliSpeedCollectMedia = collectMedia;
                     window.__biliSpeedReportState = reportState;
+                    window.__biliSpeedApplySubStyle = applyDynamicSubtitleAndVideoStyle;
+                    window.__biliSpeedFindEpisodeNodes = findEpisodeNodes;
+                    window.__biliSpeedFindDanmakuCheckbox = findDanmakuCheckbox;
 
                     window.__biliSpeedApply = function(force) {
                         var list = [];
@@ -711,10 +866,16 @@ object SpeedScriptInjector {
         longPressBoostEnabled: Boolean,
         lockSpeed: Boolean,
         preservePitch: Boolean,
-        blockAppPrompts: Boolean
+        blockAppPrompts: Boolean,
+        subtitleBottomPx: Int,
+        subtitleBgAlpha: Float,
+        subtitleFontScale: Float,
+        videoFillCover: Boolean
     ): String {
         val speedStr = String.format(Locale.US, "%.2f", speed)
         val boostStr = String.format(Locale.US, "%.2f", boostSpeed)
+        val bgAlphaStr = String.format(Locale.US, "%.2f", subtitleBgAlpha)
+        val fontScaleStr = String.format(Locale.US, "%.2f", subtitleFontScale)
         return """
             (function() {
                 if (window.__biliSpeedCfg && window.__biliSpeedApply) {
@@ -724,9 +885,13 @@ object SpeedScriptInjector {
                     window.__biliSpeedCfg.lock = $lockSpeed;
                     window.__biliSpeedCfg.preservePitch = $preservePitch;
                     window.__biliSpeedCfg.blockAppPrompts = $blockAppPrompts;
+                    window.__biliSpeedCfg.subBottomPx = $subtitleBottomPx;
+                    window.__biliSpeedCfg.subBgAlpha = $bgAlphaStr;
+                    window.__biliSpeedCfg.subFontScale = $fontScaleStr;
+                    window.__biliSpeedCfg.videoFillCover = $videoFillCover;
                     window.__biliSpeedApply(true);
                 } else {
-                    ${buildInitAndApplyScript(speed, boostSpeed, longPressBoostEnabled, lockSpeed, preservePitch, blockAppPrompts)}
+                    ${buildInitAndApplyScript(speed, boostSpeed, longPressBoostEnabled, lockSpeed, preservePitch, blockAppPrompts, subtitleBottomPx, subtitleBgAlpha, subtitleFontScale, videoFillCover)}
                 }
             })();
         """.trimIndent()
@@ -738,6 +903,7 @@ object SpeedScriptInjector {
                 window.__biliSpeedNativeFsActive = $active;
                 if (!$active) {
                     window.__biliSpeedBoosting = false;
+                    window.__biliSpeedFsControlsVisible = false;
                 }
                 if (document.documentElement) {
                     document.documentElement.classList.toggle('bilispeed-custom-fs', $active);
@@ -745,7 +911,20 @@ object SpeedScriptInjector {
                 }
                 var hud = document.getElementById('bilispeed-hold-hud');
                 if (hud) hud.style.opacity = '0';
+                if (window.__biliSpeedApplySubStyle) window.__biliSpeedApplySubStyle();
                 if (window.__biliSpeedApply) window.__biliSpeedApply(true);
+                setTimeout(function() {
+                    try { window.dispatchEvent(new Event('resize')); } catch (_) {}
+                }, 120);
+            } catch (_) {}
+        })();
+    """.trimIndent()
+
+    fun buildSetFsControlsVisibleScript(visible: Boolean): String = """
+        (function() {
+            try {
+                window.__biliSpeedFsControlsVisible = $visible;
+                if (window.__biliSpeedApplySubStyle) window.__biliSpeedApplySubStyle();
             } catch (_) {}
         })();
     """.trimIndent()
@@ -832,14 +1011,35 @@ object SpeedScriptInjector {
         })();
     """.trimIndent()
 
+    /**
+     * Syncs BOTH Bilibili's real danmaku engine switch and our CSS layer so enabling danmaku
+     * actually renders bullets even if Bilibili defaulted its checkbox to off.
+     */
     fun buildSetDanmakuVisibleScript(visible: Boolean): String = """
         (function() {
             try {
-                window.__biliSpeedDanmakuVisible = $visible;
                 if (document.documentElement) {
                     document.documentElement.classList.toggle('bilispeed-hide-danmaku', !$visible);
                 }
-                if (window.__biliSpeedReportState) window.__biliSpeedReportState();
+                var cb = window.__biliSpeedFindDanmakuCheckbox
+                    ? window.__biliSpeedFindDanmakuCheckbox()
+                    : document.querySelector('.bpx-player-dm-switch input[type="checkbox"], .bui-danmaku-switch-input');
+                if (cb && !!cb.checked !== $visible) {
+                    cb.click();
+                    if (!!cb.checked !== $visible) {
+                        cb.checked = $visible;
+                        cb.dispatchEvent(new Event('input', { bubbles: true }));
+                        cb.dispatchEvent(new Event('change', { bubbles: true }));
+                    }
+                }
+                if ($visible) {
+                    setTimeout(function() {
+                        try { window.dispatchEvent(new Event('resize')); } catch (_) {}
+                    }, 80);
+                }
+                setTimeout(function() {
+                    if (window.__biliSpeedReportState) window.__biliSpeedReportState();
+                }, 150);
             } catch (_) {}
         })();
     """.trimIndent()
@@ -858,9 +1058,6 @@ object SpeedScriptInjector {
         })();
     """.trimIndent()
 
-    /**
-     * Selects a CC/AI subtitle language by index, or disables subtitles when index < 0.
-     */
     fun buildSelectSubtitleScript(index: Int): String = """
         (function() {
             try {
@@ -886,8 +1083,50 @@ object SpeedScriptInjector {
                     }
                 }
                 setTimeout(function() {
+                    if (window.__biliSpeedApplySubStyle) window.__biliSpeedApplySubStyle();
                     if (window.__biliSpeedReportState) window.__biliSpeedReportState();
                 }, 250);
+            } catch (_) {}
+        })();
+    """.trimIndent()
+
+    fun buildSelectEpisodeScript(index: Int): String = """
+        (function() {
+            try {
+                var ep = window.__biliSpeedFindEpisodeNodes ? window.__biliSpeedFindEpisodeNodes() : { nodes: [] };
+                if (ep.nodes && ep.nodes[$index]) {
+                    var target = ep.nodes[$index];
+                    var clickable = target.querySelector('a') || target;
+                    clickable.click();
+                    setTimeout(function() {
+                        if (window.__biliSpeedApply) window.__biliSpeedApply(true);
+                    }, 500);
+                }
+            } catch (_) {}
+        })();
+    """.trimIndent()
+
+    fun buildNextEpisodeScript(): String = """
+        (function() {
+            try {
+                var nextBtn = document.querySelector('.bpx-player-ctrl-next');
+                if (nextBtn) {
+                    nextBtn.click();
+                    setTimeout(function() {
+                        if (window.__biliSpeedApply) window.__biliSpeedApply(true);
+                    }, 500);
+                    return;
+                }
+                var ep = window.__biliSpeedFindEpisodeNodes ? window.__biliSpeedFindEpisodeNodes() : { nodes: [] };
+                for (var i = 0; i < ep.nodes.length - 1; i++) {
+                    var n = ep.nodes[i];
+                    var active = n.classList.contains('bpx-state-active') || n.classList.contains('on') || n.classList.contains('active');
+                    if (active) {
+                        var nextNode = ep.nodes[i + 1];
+                        (nextNode.querySelector('a') || nextNode).click();
+                        break;
+                    }
+                }
             } catch (_) {}
         })();
     """.trimIndent()

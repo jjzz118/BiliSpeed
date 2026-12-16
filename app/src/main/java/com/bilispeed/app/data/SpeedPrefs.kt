@@ -63,6 +63,26 @@ class SpeedPrefs(context: Context) {
         get() = prefs.getInt(KEY_FULLSCREEN_BADGE_MODE, BADGE_AUTO_EDGE).coerceIn(BADGE_AUTO_EDGE, BADGE_HIDDEN)
         set(value) = prefs.edit().putInt(KEY_FULLSCREEN_BADGE_MODE, value.coerceIn(BADGE_AUTO_EDGE, BADGE_HIDDEN)).apply()
 
+    // Subtitle vertical offset from bottom in px (0..180, default 16)
+    var subtitleBottomPx: Int
+        get() = prefs.getInt(KEY_SUBTITLE_BOTTOM_PX, 16).coerceIn(0, 180)
+        set(value) = prefs.edit().putInt(KEY_SUBTITLE_BOTTOM_PX, value.coerceIn(0, 180)).apply()
+
+    // Subtitle background alpha (0f = fully transparent with clean outline, up to 0.85f)
+    var subtitleBgAlpha: Float
+        get() = prefs.getFloat(KEY_SUBTITLE_BG_ALPHA, 0.0f).coerceIn(0f, 0.85f)
+        set(value) = prefs.edit().putFloat(KEY_SUBTITLE_BG_ALPHA, value.coerceIn(0f, 0.85f)).apply()
+
+    // Subtitle font scale (0.75f..1.5f)
+    var subtitleFontScale: Float
+        get() = prefs.getFloat(KEY_SUBTITLE_FONT_SCALE, 1.0f).coerceIn(0.75f, 1.5f)
+        set(value) = prefs.edit().putFloat(KEY_SUBTITLE_FONT_SCALE, value.coerceIn(0.75f, 1.5f)).apply()
+
+    // Video aspect fill mode in fullscreen: false = contain (fit), true = cover (fill screen)
+    var videoFillCover: Boolean
+        get() = prefs.getBoolean(KEY_VIDEO_FILL_COVER, false)
+        set(value) = prefs.edit().putBoolean(KEY_VIDEO_FILL_COVER, value).apply()
+
     companion object {
         const val MIN_SPEED = 0.25f
         const val MAX_SPEED = 8.0f
@@ -95,5 +115,9 @@ class SpeedPrefs(context: Context) {
         private const val KEY_AUTO_CHECK_UPDATE = "auto_check_update"
         private const val KEY_THEME_MODE = "theme_mode"
         private const val KEY_FULLSCREEN_BADGE_MODE = "fullscreen_badge_mode"
+        private const val KEY_SUBTITLE_BOTTOM_PX = "subtitle_bottom_px"
+        private const val KEY_SUBTITLE_BG_ALPHA = "subtitle_bg_alpha"
+        private const val KEY_SUBTITLE_FONT_SCALE = "subtitle_font_scale"
+        private const val KEY_VIDEO_FILL_COVER = "video_fill_cover"
     }
 }
