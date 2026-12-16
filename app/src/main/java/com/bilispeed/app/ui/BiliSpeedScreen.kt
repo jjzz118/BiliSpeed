@@ -79,7 +79,6 @@ import com.bilispeed.app.data.SpeedPrefs
 import com.bilispeed.app.ui.components.BackIcon
 import com.bilispeed.app.ui.components.BoltIcon
 import com.bilispeed.app.ui.components.CloseIcon
-import com.bilispeed.app.ui.components.FullscreenIcon
 import com.bilispeed.app.ui.components.HomeIcon
 import com.bilispeed.app.ui.components.RefreshIcon
 import com.bilispeed.app.ui.components.SearchIcon
@@ -139,7 +138,6 @@ data class PlayerUiState(
     val isLoggedIn: Boolean = false,
     val clipboardHintUrl: String? = null,
     val isFullscreen: Boolean = false,
-    val isNativeFullscreen: Boolean = false,
     val fullscreenView: View? = null,
     val immersiveMode: Boolean = false
 )
@@ -158,8 +156,6 @@ fun BiliSpeedScreen(
     onToggleLongPressBoost: (Boolean) -> Unit,
     onBoostSpeedChange: (Float) -> Unit,
     onSeekDelta: (Float) -> Unit,
-    onRequestFullscreen: () -> Unit,
-    onExitNativeFullscreen: () -> Unit,
     onToggleImmersiveMode: () -> Unit,
     onToggleDesktopMode: () -> Unit,
     onThemeModeChange: (Int) -> Unit,
@@ -189,26 +185,19 @@ fun BiliSpeedScreen(
     var showSettingsSheet by remember { mutableStateOf(false) }
     var fullscreenMenuExpanded by remember { mutableStateOf(false) }
 
-    val hideChrome = uiState.immersiveMode || uiState.isNativeFullscreen
-
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(if (uiState.isNativeFullscreen) Color.Black else colors.bgDeep)
+            .background(colors.bgDeep)
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .then(
-                    if (uiState.isNativeFullscreen) {
-                        Modifier
-                    } else {
-                        Modifier.statusBarsPadding().navigationBarsPadding()
-                    }
-                )
+                .statusBarsPadding()
+                .navigationBarsPadding()
         ) {
             AnimatedVisibility(
-                visible = !hideChrome,
+                visible = !uiState.immersiveMode,
                 enter = expandVertically() + fadeIn(),
                 exit = shrinkVertically() + fadeOut()
             ) {
@@ -230,7 +219,7 @@ fun BiliSpeedScreen(
                 )
             }
 
-            if (uiState.loadProgress in 1..99 && !uiState.isNativeFullscreen) {
+            if (uiState.loadProgress in 1..99) {
                 LinearProgressIndicator(
                     progress = { uiState.loadProgress / 100f },
                     modifier = Modifier
@@ -242,7 +231,7 @@ fun BiliSpeedScreen(
             }
 
             AnimatedVisibility(
-                visible = uiState.clipboardHintUrl != null && !hideChrome,
+                visible = uiState.clipboardHintUrl != null && !uiState.immersiveMode,
                 enter = expandVertically() + fadeIn(),
                 exit = shrinkVertically() + fadeOut()
             ) {
@@ -270,7 +259,7 @@ fun BiliSpeedScreen(
                 )
 
                 // Conflict-free bottom-center restore capsule when portrait chrome is hidden
-                if (uiState.immersiveMode && !uiState.isFullscreen && !uiState.isNativeFullscreen) {
+                if (uiState.immersiveMode && !uiState.isFullscreen) {
                     Row(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
@@ -319,34 +308,10 @@ fun BiliSpeedScreen(
                         }
                     }
                 }
-
-                // Draggable, edge-safe speed capsule + centered speed panel during native landscape fullscreen
-                if (uiState.isNativeFullscreen && !uiState.isFullscreen &&
-                    uiState.fullscreenBadgeMode != SpeedPrefs.BADGE_HIDDEN
-                ) {
-                    FullscreenSpeedOverlay(
-                        targetSpeed = uiState.targetSpeed,
-                        boostSpeed = uiState.boostSpeed,
-                        longPressBoostEnabled = uiState.longPressBoostEnabled,
-                        autoDim = uiState.fullscreenBadgeMode == SpeedPrefs.BADGE_AUTO_EDGE,
-                        expanded = fullscreenMenuExpanded,
-                        onExpandedChange = { fullscreenMenuExpanded = it },
-                        onSelectSpeed = onSelectSpeed,
-                        onOpenSpeedSheet = {
-                            fullscreenMenuExpanded = false
-                            showSpeedSheet = true
-                        },
-                        onSeekDelta = onSeekDelta,
-                        onExitFullscreen = {
-                            fullscreenMenuExpanded = false
-                            onExitNativeFullscreen()
-                        }
-                    )
-                }
             }
 
             AnimatedVisibility(
-                visible = !hideChrome,
+                visible = !uiState.immersiveMode,
                 enter = expandVertically() + fadeIn(),
                 exit = shrinkVertically() + fadeOut()
             ) {
@@ -355,8 +320,7 @@ fun BiliSpeedScreen(
                     mediaState = uiState.mediaState,
                     onSelectSpeed = onSelectSpeed,
                     onOpenSpeedSheet = { showSpeedSheet = true },
-                    onToggleImmersiveMode = onToggleImmersiveMode,
-                    onRequestFullscreen = onRequestFullscreen
+                    onToggleImmersiveMode = onToggleImmersiveMode
                 )
             }
         }
@@ -590,8 +554,7 @@ private fun BottomCinemaDock(
     mediaState: MediaPlaybackState,
     onSelectSpeed: (Float) -> Unit,
     onOpenSpeedSheet: () -> Unit,
-    onToggleImmersiveMode: () -> Unit,
-    onRequestFullscreen: () -> Unit
+    onToggleImmersiveMode: () -> Unit
 ) {
     val colors = LocalBiliColors.current
     Surface(
@@ -670,36 +633,11 @@ private fun BottomCinemaDock(
                         .clickable(onClick = onToggleImmersiveMode)
                 ) {
                     Box(
-                        modifier = Modifier.padding(horizontal = 9.dp),
+                        modifier = Modifier.padding(horizontal = 10.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
                             text = "沉浸",
-                            color = colors.textPrimary,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium
-                        )
-                    }
-                }
-
-                // Clear labeled one-tap landscape fullscreen button (no mysterious icon!)
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = colors.bgCard,
-                    border = BorderStroke(1.dp, colors.borderSubtle),
-                    modifier = Modifier
-                        .height(34.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable(onClick = onRequestFullscreen)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        FullscreenIcon(color = colors.textPrimary, size = 13.dp)
-                        Text(
-                            text = "横屏",
                             color = colors.textPrimary,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Medium

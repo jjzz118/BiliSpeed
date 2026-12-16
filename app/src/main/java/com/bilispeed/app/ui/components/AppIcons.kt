@@ -138,26 +138,6 @@ fun SlidersIcon(color: Color, size: Dp = 18.dp, modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun FullscreenIcon(color: Color, size: Dp = 17.dp, modifier: Modifier = Modifier) {
-    Canvas(modifier = modifier.size(size)) {
-        val w = this.size.width
-        val h = this.size.height
-        val stroke = Stroke(width = w * 0.11f, cap = StrokeCap.Round, join = StrokeJoin.Round)
-        val d = w * 0.22f
-        val p = w * 0.18f
-        val q = w - p
-        // Top-left
-        drawPath(Path().apply { moveTo(p, p + d); lineTo(p, p); lineTo(p + d, p) }, color, style = stroke)
-        // Top-right
-        drawPath(Path().apply { moveTo(q - d, p); lineTo(q, p); lineTo(q, p + d) }, color, style = stroke)
-        // Bottom-left
-        drawPath(Path().apply { moveTo(p, q - d); lineTo(p, q); lineTo(p + d, q) }, color, style = stroke)
-        // Bottom-right
-        drawPath(Path().apply { moveTo(q - d, q); lineTo(q, q); lineTo(q, q - d) }, color, style = stroke)
-    }
-}
-
-@Composable
 fun BoltIcon(color: Color, size: Dp = 15.dp, modifier: Modifier = Modifier) {
     Canvas(modifier = modifier.size(size)) {
         val w = this.size.width

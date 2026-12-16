@@ -174,15 +174,37 @@ object SpeedScriptInjector {
                                 '  pointer-events: none !important;',
                                 '  transition: none !important;',
                                 '}',
-                                '/* Desktop Bilibili homepage: hide right floating sidebar without touching html/body scroll */',
+                                '/* Desktop Bilibili homepage: pull protruding roll button inside and center grid without touching scroll */',
                                 'html.bilispeed-desktop-home .palette-button-wrap,',
                                 'html.bilispeed-desktop-home .fixed-sidenav-storage {',
                                 '  display: none !important;',
                                 '}',
+                                'html.bilispeed-desktop-home .feed-roll-btn,',
+                                'html.bilispeed-desktop-home .roll-btn-wrap {',
+                                '  right: 8px !important;',
+                                '  transform: none !important;',
+                                '}',
+                                'html.bilispeed-desktop-home .bili-header__channel,',
                                 'html.bilispeed-desktop-home .bili-feed4-layout,',
                                 'html.bilispeed-desktop-home .feed2 {',
+                                '  width: 100% !important;',
+                                '  max-width: 100% !important;',
                                 '  margin-left: auto !important;',
                                 '  margin-right: auto !important;',
+                                '  padding-left: 20px !important;',
+                                '  padding-right: 20px !important;',
+                                '  box-sizing: border-box !important;',
+                                '}',
+                                'html.bilispeed-desktop-home .recommended-container_floor-aside,',
+                                'html.bilispeed-desktop-home .recommended-container_floor-aside .container,',
+                                'html.bilispeed-desktop-home .bili-feed4-layout .container {',
+                                '  width: 100% !important;',
+                                '  max-width: 100% !important;',
+                                '  margin-left: auto !important;',
+                                '  margin-right: auto !important;',
+                                '  padding-left: 0 !important;',
+                                '  padding-right: 0 !important;',
+                                '  box-sizing: border-box !important;',
                                 '}'
                             ].join('\n');
                             (document.head || document.documentElement).appendChild(baseStyle);
@@ -568,90 +590,4 @@ object SpeedScriptInjector {
             })();
         """.trimIndent()
     }
-
-    /**
-     * Toggles true edge-to-edge web-fullscreen for Bilibili video pages.
-     * Returns "ok" if a video/player was found and toggled, or "no_video" when called on non-video pages.
-     */
-    fun buildSetNativeFullscreenScript(enabled: Boolean): String = """
-        (function() {
-            try {
-                var styleId = 'bilispeed-native-full-style';
-                if (!document.getElementById(styleId)) {
-                    var style = document.createElement('style');
-                    style.id = styleId;
-                    style.textContent = [
-                        'html.bilispeed-native-full, html.bilispeed-native-full body {',
-                        '  overflow: hidden !important;',
-                        '  background: #000 !important;',
-                        '}',
-                        'html.bilispeed-native-full #bilibili-player,',
-                        'html.bilispeed-native-full .bpx-player-container,',
-                        'html.bilispeed-native-full .mplayer,',
-                        'html.bilispeed-native-full .player-container {',
-                        '  position: fixed !important;',
-                        '  top: 0 !important;',
-                        '  left: 0 !important;',
-                        '  right: 0 !important;',
-                        '  bottom: 0 !important;',
-                        '  width: 100vw !important;',
-                        '  height: 100vh !important;',
-                        '  max-width: 100vw !important;',
-                        '  max-height: 100vh !important;',
-                        '  margin: 0 !important;',
-                        '  padding: 0 !important;',
-                        '  z-index: 2147483640 !important;',
-                        '  background: #000 !important;',
-                        '}',
-                        'html.bilispeed-native-full .bpx-player-video-area,',
-                        'html.bilispeed-native-full .bpx-player-video-wrap,',
-                        'html.bilispeed-native-full .mplayer-video-wrap {',
-                        '  width: 100% !important;',
-                        '  height: 100% !important;',
-                        '}',
-                        'html.bilispeed-native-full video {',
-                        '  width: 100% !important;',
-                        '  height: 100% !important;',
-                        '  object-fit: contain !important;',
-                        '}'
-                    ].join('\n');
-                    (document.head || document.documentElement).appendChild(style);
-                }
-
-                var root = document.documentElement;
-                var webBtn = document.querySelector('.bpx-player-ctrl-web');
-                var container = document.querySelector('#bilibili-player, .bpx-player-container, .mplayer, .player-container');
-                var videos = [];
-                if (window.__biliSpeedCollectMedia) {
-                    window.__biliSpeedCollectMedia(document, videos);
-                } else {
-                    videos = Array.prototype.slice.call(document.querySelectorAll('video'));
-                }
-                var hasVideo = !!(container || videos.some(function(v) { return v.tagName === 'VIDEO'; }));
-                var isWebFull = !!(
-                    (container && container.getAttribute('data-screen') === 'web') ||
-                    (document.body && document.body.classList.contains('webscreen-fix'))
-                );
-
-                if ($enabled) {
-                    if (!hasVideo) return 'no_video';
-                    if (root) root.classList.add('bilispeed-native-full');
-                    if (webBtn && !isWebFull) {
-                        webBtn.click();
-                    }
-                    window.dispatchEvent(new Event('resize'));
-                    return 'ok';
-                } else {
-                    if (root) root.classList.remove('bilispeed-native-full');
-                    if (webBtn && isWebFull) {
-                        webBtn.click();
-                    }
-                    window.dispatchEvent(new Event('resize'));
-                    return 'ok';
-                }
-            } catch (_) {
-                return 'error';
-            }
-        })();
-    """.trimIndent()
 }

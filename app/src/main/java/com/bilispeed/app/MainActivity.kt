@@ -14,7 +14,6 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
@@ -90,7 +89,6 @@ class MainActivity : ComponentActivity() {
                 override fun handleOnBackPressed() {
                     when {
                         uiState.isFullscreen -> exitFullscreen()
-                        uiState.isNativeFullscreen -> exitNativeFullscreen()
                         uiState.immersiveMode -> uiState = uiState.copy(immersiveMode = false)
                         webView.canGoBack() -> webView.goBack()
                         else -> {
@@ -114,7 +112,7 @@ class MainActivity : ComponentActivity() {
                 val colors = LocalBiliColors.current
                 SideEffect {
                     val controller = WindowCompat.getInsetsController(window, window.decorView)
-                    val lightIcons = !colors.isDark && !uiState.isFullscreen && !uiState.isNativeFullscreen
+                    val lightIcons = !colors.isDark && !uiState.isFullscreen
                     controller.isAppearanceLightStatusBars = lightIcons
                     controller.isAppearanceLightNavigationBars = lightIcons
                 }
@@ -144,12 +142,6 @@ class MainActivity : ComponentActivity() {
                     onBoostSpeedChange = { speed -> updateBoostSpeed(speed) },
                     onSeekDelta = { delta ->
                         webView.evaluateJavascript(SpeedScriptInjector.buildSeekScript(delta), null)
-                    },
-                    onRequestFullscreen = {
-                        if (uiState.isNativeFullscreen) exitNativeFullscreen() else enterNativeFullscreen()
-                    },
-                    onExitNativeFullscreen = {
-                        exitNativeFullscreen()
                     },
                     onToggleImmersiveMode = {
                         uiState = uiState.copy(immersiveMode = !uiState.immersiveMode)
@@ -250,7 +242,6 @@ class MainActivity : ComponentActivity() {
         val url = extractUrlFromIntent(intent)
         if (!url.isNullOrBlank()) {
             if (uiState.isFullscreen) exitFullscreen()
-            if (uiState.isNativeFullscreen) exitNativeFullscreen()
             loadUrl(url)
         }
     }
@@ -258,7 +249,7 @@ class MainActivity : ComponentActivity() {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) {
-            if (uiState.isFullscreen || uiState.isNativeFullscreen) {
+            if (uiState.isFullscreen) {
                 hideSystemBars()
             }
             if (uiState.autoDetectClipboard) {
@@ -427,33 +418,9 @@ class MainActivity : ComponentActivity() {
             isFullscreen = false,
             fullscreenView = null
         )
-        if (!uiState.isNativeFullscreen) {
-            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-            showSystemBars()
-        }
-        cb?.onCustomViewHidden()
-    }
-
-    private fun enterNativeFullscreen() {
-        webView.evaluateJavascript(SpeedScriptInjector.buildSetNativeFullscreenScript(true)) { raw ->
-            val result = raw?.trim()?.trim('"').orEmpty()
-            runOnUiThread {
-                if (result == "ok") {
-                    uiState = uiState.copy(isNativeFullscreen = true)
-                    requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-                    hideSystemBars()
-                } else {
-                    Toast.makeText(this, "请先点开一个视频再点击全屏", Toast.LENGTH_SHORT).show()
-                }
-            }
-        }
-    }
-
-    private fun exitNativeFullscreen() {
-        uiState = uiState.copy(isNativeFullscreen = false)
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         showSystemBars()
-        webView.evaluateJavascript(SpeedScriptInjector.buildSetNativeFullscreenScript(false), null)
+        cb?.onCustomViewHidden()
     }
 
     private fun hideSystemBars() {
