@@ -174,43 +174,15 @@ object SpeedScriptInjector {
                                 '  pointer-events: none !important;',
                                 '  transition: none !important;',
                                 '}',
-                                '/* Desktop Bilibili homepage symmetrical alignment (removes right white gutter) */',
-                                'html.bilispeed-desktop-home, html.bilispeed-desktop-home body {',
-                                '  overflow-x: hidden !important;',
-                                '  min-width: 0 !important;',
-                                '}',
+                                '/* Desktop Bilibili homepage: hide right floating sidebar without touching html/body scroll */',
                                 'html.bilispeed-desktop-home .palette-button-wrap,',
                                 'html.bilispeed-desktop-home .fixed-sidenav-storage {',
                                 '  display: none !important;',
                                 '}',
-                                'html.bilispeed-desktop-home #i_cecream,',
-                                'html.bilispeed-desktop-home .bili-feed4,',
-                                'html.bilispeed-desktop-home .bili-header,',
-                                'html.bilispeed-desktop-home .bili-header__channel {',
-                                '  min-width: 0 !important;',
-                                '  width: 100% !important;',
-                                '  max-width: 100% !important;',
-                                '  box-sizing: border-box !important;',
-                                '}',
-                                'html.bilispeed-desktop-home main.bili-feed4-layout,',
                                 'html.bilispeed-desktop-home .bili-feed4-layout,',
                                 'html.bilispeed-desktop-home .feed2 {',
-                                '  width: 100% !important;',
-                                '  max-width: 100% !important;',
-                                '  min-width: 0 !important;',
                                 '  margin-left: auto !important;',
                                 '  margin-right: auto !important;',
-                                '  padding-left: 16px !important;',
-                                '  padding-right: 16px !important;',
-                                '  box-sizing: border-box !important;',
-                                '}',
-                                'html.bilispeed-desktop-home .bili-feed4-layout .container,',
-                                'html.bilispeed-desktop-home .feed2 .container {',
-                                '  width: 100% !important;',
-                                '  max-width: 100% !important;',
-                                '  margin: 0 auto !important;',
-                                '  padding: 0 !important;',
-                                '  box-sizing: border-box !important;',
                                 '}'
                             ].join('\n');
                             (document.head || document.documentElement).appendChild(baseStyle);
@@ -386,20 +358,41 @@ object SpeedScriptInjector {
                             if (window.__biliSpeedApply) window.__biliSpeedApply(true);
                         }
 
+                        function dismissPlayerHoverControls() {
+                            try {
+                                var nodes = document.querySelectorAll(
+                                    '.bpx-player-container, .bpx-player-video-area, .bpx-player-primary-area, .mplayer'
+                                );
+                                for (var i = 0; i < nodes.length; i++) {
+                                    nodes[i].dispatchEvent(new MouseEvent('mouseleave', { bubbles: false }));
+                                    nodes[i].dispatchEvent(new MouseEvent('mouseout', { bubbles: true }));
+                                    if (typeof PointerEvent === 'function') {
+                                        nodes[i].dispatchEvent(new PointerEvent('pointerleave', { bubbles: false }));
+                                        nodes[i].dispatchEvent(new PointerEvent('pointerout', { bubbles: true }));
+                                    }
+                                }
+                            } catch (_) {}
+                        }
+
                         function stopBoost() {
                             clearHoldTimer();
                             if (!window.__biliSpeedBoosting) return;
                             window.__biliSpeedBoosting = false;
                             hideBoostHud();
                             clearAnyTextSelection();
+                            dismissPlayerHoverControls();
                             if (window.__biliSpeedApply) window.__biliSpeedApply(true);
                             // Only suppress the single synthetic click right after releasing long-press
                             suppressClickUntil = Date.now() + 350;
+                            // Keep hiding Bilibili's auto-shown progress bar until its ~3.5s hover timer expires
+                            // (an intentional short tap clears this immediately so normal taps still show controls)
+                            if (holdClassTimer) clearTimeout(holdClassTimer);
                             holdClassTimer = setTimeout(function() {
-                                if (document.documentElement) {
+                                holdClassTimer = null;
+                                if (!window.__biliSpeedBoosting && document.documentElement) {
                                     document.documentElement.classList.remove('bilispeed-holding');
                                 }
-                            }, 280);
+                            }, 4200);
                         }
 
                         document.addEventListener('touchstart', function(e) {
@@ -437,6 +430,14 @@ object SpeedScriptInjector {
                                 return;
                             }
                             clearHoldTimer();
+                            // User performed a normal short tap: immediately allow player controls to show again
+                            if (holdClassTimer) {
+                                clearTimeout(holdClassTimer);
+                                holdClassTimer = null;
+                                if (document.documentElement) {
+                                    document.documentElement.classList.remove('bilispeed-holding');
+                                }
+                            }
                         }, { capture: true, passive: false });
 
                         document.addEventListener('touchcancel', function() {
