@@ -85,10 +85,14 @@ object SpeedScriptInjector {
                         return n.toFixed(2) + 'x';
                     }
 
+                    function isVideoElement(el) {
+                        return !!(el && (el.tagName === 'VIDEO' || el.tagName === 'BWP-VIDEO'));
+                    }
+
                     function collectMedia(root, out) {
                         if (!root) return;
                         try {
-                            var list = root.querySelectorAll ? root.querySelectorAll('video, audio') : [];
+                            var list = root.querySelectorAll ? root.querySelectorAll('video, audio, bwp-video') : [];
                             for (var i = 0; i < list.length; i++) {
                                 out.push(list[i]);
                             }
@@ -115,7 +119,7 @@ object SpeedScriptInjector {
                         collectMedia(document, list);
                         var primary = null;
                         for (var i = 0; i < list.length; i++) {
-                            if (list[i].tagName === 'VIDEO') {
+                            if (isVideoElement(list[i])) {
                                 if (!primary || !list[i].paused) primary = list[i];
                             }
                         }
@@ -443,10 +447,7 @@ object SpeedScriptInjector {
                                 ? Math.max(0.60, Math.min(1.50, cfg.dmFontScale))
                                 : 1.0;
 
-                            var outlineShadow = alpha < 0.35
-                                ? '0 1px 3px rgba(0,0,0,0.96), 0 0 6px rgba(0,0,0,0.88), 1px 0 1px rgba(0,0,0,0.92), -1px 0 1px rgba(0,0,0,0.92), 0 -1px 1px rgba(0,0,0,0.92)'
-                                : '0 1px 2px rgba(0,0,0,0.75)';
-                            var textStroke = alpha < 0.35 ? '0.4px rgba(0,0,0,0.85)' : '0px transparent';
+                            var outlineShadow = '0 1px 2px rgba(0,0,0,0.88), 0 2px 6px rgba(0,0,0,0.58)';
                             var bgRgba = 'rgba(0, 0, 0, ' + alpha.toFixed(2) + ')';
                             var radiusPx = alpha > 0.02 ? '6px' : '0px';
                             var padVal = alpha > 0.02 ? '2px 8px' : '1px 4px';
@@ -527,7 +528,9 @@ object SpeedScriptInjector {
                                 '  background: ' + bgRgba + ' !important;',
                                 '  background-color: ' + bgRgba + ' !important;',
                                 '  text-shadow: ' + outlineShadow + ' !important;',
-                                '  -webkit-text-stroke: ' + textStroke + ' !important;',
+                                '  -webkit-text-stroke: 0px transparent !important;',
+                                '  -webkit-font-smoothing: antialiased !important;',
+                                '  font-weight: 500 !important;',
                                 '  border-radius: ' + radiusPx + ' !important;',
                                 '  padding: ' + padVal + ' !important;',
                                 '  box-shadow: none !important;',
@@ -664,7 +667,8 @@ object SpeedScriptInjector {
                                         ts.setProperty('background', bgRgba, 'important');
                                         ts.setProperty('background-color', bgRgba, 'important');
                                         ts.setProperty('text-shadow', outlineShadow, 'important');
-                                        ts.setProperty('-webkit-text-stroke', textStroke, 'important');
+                                        ts.setProperty('-webkit-text-stroke', '0px transparent', 'important');
+                                        ts.setProperty('font-weight', '500', 'important');
                                         ts.setProperty('border-radius', radiusPx, 'important');
                                         ts.setProperty('padding', padVal, 'important');
                                         if (window.__biliSpeedNativeFsActive) {
@@ -1294,11 +1298,11 @@ object SpeedScriptInjector {
                     if (window.__biliSpeedCollectMedia) {
                         window.__biliSpeedCollectMedia(document, list);
                     } else {
-                        list = Array.prototype.slice.call(document.querySelectorAll('video'));
+                        list = Array.prototype.slice.call(document.querySelectorAll('video, bwp-video'));
                     }
                     var target = null;
                     for (var i = 0; i < list.length; i++) {
-                        if (list[i].tagName === 'VIDEO' && (!target || !list[i].paused)) target = list[i];
+                        if ((list[i].tagName === 'VIDEO' || list[i].tagName === 'BWP-VIDEO') && (!target || !list[i].paused)) target = list[i];
                     }
                     if (target && !isNaN(target.currentTime)) {
                         var next = Math.max(0, target.currentTime + ($delta));
@@ -1322,11 +1326,11 @@ object SpeedScriptInjector {
                     if (window.__biliSpeedCollectMedia) {
                         window.__biliSpeedCollectMedia(document, list);
                     } else {
-                        list = Array.prototype.slice.call(document.querySelectorAll('video'));
+                        list = Array.prototype.slice.call(document.querySelectorAll('video, bwp-video'));
                     }
                     var target = null;
                     for (var i = 0; i < list.length; i++) {
-                        if (list[i].tagName === 'VIDEO' && (!target || !list[i].paused)) target = list[i];
+                        if ((list[i].tagName === 'VIDEO' || list[i].tagName === 'BWP-VIDEO') && (!target || !list[i].paused)) target = list[i];
                     }
                     if (target && !isNaN(target.duration) && target.duration > 0) {
                         target.currentTime = Math.min(target.duration - 0.1, Math.max(0, $secStr));
