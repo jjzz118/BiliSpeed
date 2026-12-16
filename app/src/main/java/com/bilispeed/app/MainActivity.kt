@@ -63,6 +63,7 @@ class MainActivity : ComponentActivity() {
         uiState = PlayerUiState(
             targetSpeed = prefs.targetSpeed,
             boostSpeed = prefs.boostSpeed,
+            longPressBoostEnabled = prefs.longPressBoostEnabled,
             lockSpeed = prefs.lockSpeed,
             desktopMode = prefs.desktopMode,
             blockAppPrompts = prefs.blockAppPrompts,
@@ -121,7 +122,11 @@ class MainActivity : ComponentActivity() {
                     },
                     onReadClipboardText = { readClipboardText() },
                     onSelectSpeed = { speed -> updateTargetSpeed(speed) },
-                    onBoostActiveChange = { active -> setBoostActive(active) },
+                    onToggleLongPressBoost = { enabled ->
+                        prefs.longPressBoostEnabled = enabled
+                        uiState = uiState.copy(longPressBoostEnabled = enabled)
+                        pushSpeedConfigToPage()
+                    },
                     onBoostSpeedChange = { speed -> updateBoostSpeed(speed) },
                     onSeekDelta = { delta ->
                         webView.evaluateJavascript(SpeedScriptInjector.buildSeekScript(delta), null)
@@ -423,14 +428,6 @@ class MainActivity : ComponentActivity() {
         val clamped = speed.coerceIn(SpeedPrefs.MIN_SPEED, SpeedPrefs.MAX_SPEED)
         prefs.boostSpeed = clamped
         uiState = uiState.copy(boostSpeed = clamped)
-        if (uiState.isBoosting) {
-            pushSpeedConfigToPage()
-        }
-    }
-
-    private fun setBoostActive(active: Boolean) {
-        if (uiState.isBoosting == active) return
-        uiState = uiState.copy(isBoosting = active)
         pushSpeedConfigToPage()
     }
 
@@ -450,13 +447,12 @@ class MainActivity : ComponentActivity() {
         loadUrl(targetUrl)
     }
 
-    private fun effectiveSpeed(): Float =
-        if (uiState.isBoosting) uiState.boostSpeed else uiState.targetSpeed
-
     private fun injectSpeedScript(view: WebView?) {
         view?.evaluateJavascript(
             SpeedScriptInjector.buildInitAndApplyScript(
-                speed = effectiveSpeed(),
+                speed = uiState.targetSpeed,
+                boostSpeed = uiState.boostSpeed,
+                longPressBoostEnabled = uiState.longPressBoostEnabled,
                 lockSpeed = uiState.lockSpeed,
                 preservePitch = uiState.preservePitch,
                 blockAppPrompts = uiState.blockAppPrompts
@@ -468,7 +464,9 @@ class MainActivity : ComponentActivity() {
     private fun pushSpeedConfigToPage() {
         webView.evaluateJavascript(
             SpeedScriptInjector.buildUpdateConfigScript(
-                speed = effectiveSpeed(),
+                speed = uiState.targetSpeed,
+                boostSpeed = uiState.boostSpeed,
+                longPressBoostEnabled = uiState.longPressBoostEnabled,
                 lockSpeed = uiState.lockSpeed,
                 preservePitch = uiState.preservePitch,
                 blockAppPrompts = uiState.blockAppPrompts

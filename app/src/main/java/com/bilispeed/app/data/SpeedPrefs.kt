@@ -20,8 +20,12 @@ class SpeedPrefs(context: Context) {
         set(value) = prefs.edit().putBoolean(KEY_LOCK_SPEED, value).apply()
 
     var desktopMode: Boolean
-        get() = prefs.getBoolean(KEY_DESKTOP_MODE, false)
-        set(value) = prefs.edit().putBoolean(KEY_DESKTOP_MODE, value).apply()
+        get() = prefs.getBoolean(KEY_DESKTOP_MODE_V2, true)
+        set(value) = prefs.edit().putBoolean(KEY_DESKTOP_MODE_V2, value).apply()
+
+    var longPressBoostEnabled: Boolean
+        get() = prefs.getBoolean(KEY_LONG_PRESS_BOOST_ENABLED, true)
+        set(value) = prefs.edit().putBoolean(KEY_LONG_PRESS_BOOST_ENABLED, value).apply()
 
     var blockAppPrompts: Boolean
         get() = prefs.getBoolean(KEY_BLOCK_APP_PROMPTS, true)
@@ -59,11 +63,13 @@ class SpeedPrefs(context: Context) {
         const val DEFAULT_UPDATE_SOURCE = "jjzz118/BiliSpeed"
 
         val PRESET_SPEEDS = listOf(1.0f, 1.5f, 2.0f, 2.5f, 3.0f, 3.5f, 4.0f, 5.0f)
+        val BOOST_PRESET_SPEEDS = listOf(2.0f, 2.5f, 3.0f, 3.5f, 4.0f, 5.0f, 6.0f)
 
         private const val KEY_TARGET_SPEED = "target_speed"
         private const val KEY_BOOST_SPEED = "boost_speed"
         private const val KEY_LOCK_SPEED = "lock_speed"
-        private const val KEY_DESKTOP_MODE = "desktop_mode"
+        private const val KEY_DESKTOP_MODE_V2 = "desktop_mode_v2"
+        private const val KEY_LONG_PRESS_BOOST_ENABLED = "long_press_boost_enabled"
         private const val KEY_BLOCK_APP_PROMPTS = "block_app_prompts"
         private const val KEY_PRESERVE_PITCH = "preserve_pitch"
         private const val KEY_KEEP_SCREEN_ON = "keep_screen_on"

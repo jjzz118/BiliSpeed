@@ -10,7 +10,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -53,7 +52,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -100,9 +98,9 @@ data class PlayerUiState(
     val canGoBack: Boolean = false,
     val targetSpeed: Float = SpeedPrefs.DEFAULT_SPEED,
     val boostSpeed: Float = SpeedPrefs.DEFAULT_BOOST_SPEED,
-    val isBoosting: Boolean = false,
+    val longPressBoostEnabled: Boolean = true,
     val lockSpeed: Boolean = true,
-    val desktopMode: Boolean = false,
+    val desktopMode: Boolean = true,
     val blockAppPrompts: Boolean = true,
     val preservePitch: Boolean = true,
     val keepScreenOn: Boolean = true,
@@ -129,7 +127,7 @@ fun BiliSpeedScreen(
     onLoadInput: (String) -> Unit,
     onReadClipboardText: () -> String?,
     onSelectSpeed: (Float) -> Unit,
-    onBoostActiveChange: (Boolean) -> Unit,
+    onToggleLongPressBoost: (Boolean) -> Unit,
     onBoostSpeedChange: (Float) -> Unit,
     onSeekDelta: (Float) -> Unit,
     onToggleDesktopMode: () -> Unit,
@@ -155,10 +153,11 @@ fun BiliSpeedScreen(
     var showUrlDialog by remember { mutableStateOf(false) }
     var showSettingsDialog by remember { mutableStateOf(false) }
     var showAccountDialog by remember { mutableStateOf(false) }
+    var showBoostPickerDialog by remember { mutableStateOf(false) }
     var showFineSlider by remember { mutableStateOf(false) }
     var fullscreenMenuExpanded by remember { mutableStateOf(false) }
 
-    val effectiveSpeed = if (uiState.isBoosting) uiState.boostSpeed else uiState.targetSpeed
+    val effectiveSpeed = uiState.targetSpeed
 
     Box(
         modifier = Modifier
@@ -241,12 +240,12 @@ fun BiliSpeedScreen(
                 targetSpeed = uiState.targetSpeed,
                 effectiveSpeed = effectiveSpeed,
                 boostSpeed = uiState.boostSpeed,
-                isBoosting = uiState.isBoosting,
+                longPressBoostEnabled = uiState.longPressBoostEnabled,
                 mediaState = uiState.mediaState,
                 showFineSlider = showFineSlider,
                 onToggleFineSlider = { showFineSlider = !showFineSlider },
                 onSelectSpeed = onSelectSpeed,
-                onBoostActiveChange = onBoostActiveChange,
+                onOpenBoostPicker = { showBoostPickerDialog = true },
                 onSeekDelta = onSeekDelta
             )
         }
@@ -288,11 +287,11 @@ fun BiliSpeedScreen(
                     effectiveSpeed = effectiveSpeed,
                     targetSpeed = uiState.targetSpeed,
                     boostSpeed = uiState.boostSpeed,
-                    isBoosting = uiState.isBoosting,
+                    longPressBoostEnabled = uiState.longPressBoostEnabled,
                     expanded = fullscreenMenuExpanded,
                     onExpandedChange = { fullscreenMenuExpanded = it },
                     onSelectSpeed = onSelectSpeed,
-                    onBoostActiveChange = onBoostActiveChange,
+                    onOpenBoostPicker = { showBoostPickerDialog = true },
                     onSeekDelta = onSeekDelta,
                     modifier = Modifier
                         .align(Alignment.TopEnd)
@@ -318,6 +317,7 @@ fun BiliSpeedScreen(
         SettingsDialog(
             uiState = uiState,
             onToggleLockSpeed = onToggleLockSpeed,
+            onToggleLongPressBoost = onToggleLongPressBoost,
             onTogglePreservePitch = onTogglePreservePitch,
             onToggleBlockAppPrompts = onToggleBlockAppPrompts,
             onToggleDesktopMode = onToggleDesktopMode,
@@ -334,6 +334,16 @@ fun BiliSpeedScreen(
             },
             onLogout = onLogout,
             onDismiss = { showSettingsDialog = false }
+        )
+    }
+
+    if (showBoostPickerDialog) {
+        BoostSpeedPickerDialog(
+            boostSpeed = uiState.boostSpeed,
+            enabled = uiState.longPressBoostEnabled,
+            onToggleEnabled = onToggleLongPressBoost,
+            onSelectBoostSpeed = onBoostSpeedChange,
+            onDismiss = { showBoostPickerDialog = false }
         )
     }
 
@@ -570,12 +580,12 @@ private fun SpeedControlDock(
     targetSpeed: Float,
     effectiveSpeed: Float,
     boostSpeed: Float,
-    isBoosting: Boolean,
+    longPressBoostEnabled: Boolean,
     mediaState: MediaPlaybackState,
     showFineSlider: Boolean,
     onToggleFineSlider: () -> Unit,
     onSelectSpeed: (Float) -> Unit,
-    onBoostActiveChange: (Boolean) -> Unit,
+    onOpenBoostPicker: () -> Unit,
     onSeekDelta: (Float) -> Unit
 ) {
     Surface(
@@ -672,30 +682,26 @@ private fun SpeedControlDock(
                 MiniActionButton("-10s") { onSeekDelta(-10f) }
                 MiniActionButton("+10s") { onSeekDelta(10f) }
 
-                // Hold-to-boost button
+                // Clickable long-press speed config chip (long-press anywhere on video surface to trigger!)
                 Surface(
                     shape = RoundedCornerShape(8.dp),
-                    color = if (isBoosting) BiliPink else BiliCyan.copy(alpha = 0.18f),
-                    border = BorderStroke(1.dp, if (isBoosting) BiliPink else BiliCyan.copy(alpha = 0.7f)),
+                    color = if (longPressBoostEnabled) BiliCyan.copy(alpha = 0.18f) else SurfaceElevated,
+                    border = BorderStroke(
+                        1.dp,
+                        if (longPressBoostEnabled) BiliCyan.copy(alpha = 0.75f) else TextSecondary.copy(alpha = 0.3f)
+                    ),
                     modifier = Modifier
                         .height(28.dp)
-                        .pointerInput(Unit) {
-                            detectTapGestures(
-                                onPress = {
-                                    onBoostActiveChange(true)
-                                    tryAwaitRelease()
-                                    onBoostActiveChange(false)
-                                }
-                            )
-                        }
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(onClick = onOpenBoostPicker)
                 ) {
                     Box(
                         modifier = Modifier.padding(horizontal = 9.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = if (isBoosting) "加速中 ${formatSpeed(boostSpeed)}" else "按住 ${formatSpeed(boostSpeed)}",
-                            color = if (isBoosting) Color.White else BiliCyan,
+                            text = if (longPressBoostEnabled) "长按 ${formatSpeed(boostSpeed)}" else "长按关",
+                            color = if (longPressBoostEnabled) BiliCyan else TextSecondary,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -737,11 +743,11 @@ private fun FullscreenSpeedOverlay(
     effectiveSpeed: Float,
     targetSpeed: Float,
     boostSpeed: Float,
-    isBoosting: Boolean,
+    longPressBoostEnabled: Boolean,
     expanded: Boolean,
     onExpandedChange: (Boolean) -> Unit,
     onSelectSpeed: (Float) -> Unit,
-    onBoostActiveChange: (Boolean) -> Unit,
+    onOpenBoostPicker: () -> Unit,
     onSeekDelta: (Float) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -798,27 +804,22 @@ private fun FullscreenSpeedOverlay(
                         MiniActionButton("+10s") { onSeekDelta(10f) }
                         Surface(
                             shape = RoundedCornerShape(8.dp),
-                            color = if (isBoosting) BiliPink else BiliCyan.copy(alpha = 0.2f),
+                            color = if (longPressBoostEnabled) BiliCyan.copy(alpha = 0.24f) else SurfaceElevated,
+                            border = BorderStroke(1.dp, if (longPressBoostEnabled) BiliCyan else TextSecondary.copy(alpha = 0.3f)),
                             modifier = Modifier
                                 .height(26.dp)
-                                .pointerInput(Unit) {
-                                    detectTapGestures(
-                                        onPress = {
-                                            onBoostActiveChange(true)
-                                            tryAwaitRelease()
-                                            onBoostActiveChange(false)
-                                        }
-                                    )
-                                }
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable(onClick = onOpenBoostPicker)
                         ) {
                             Box(
                                 modifier = Modifier.padding(horizontal = 8.dp),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
-                                    text = "按住 ${formatSpeed(boostSpeed)}",
-                                    color = Color.White,
-                                    fontSize = 11.sp
+                                    text = if (longPressBoostEnabled) "长按 ${formatSpeed(boostSpeed)}" else "长按关",
+                                    color = if (longPressBoostEnabled) BiliCyan else TextSecondary,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold
                                 )
                             }
                         }
@@ -978,6 +979,7 @@ private fun UrlInputDialog(
 private fun SettingsDialog(
     uiState: PlayerUiState,
     onToggleLockSpeed: (Boolean) -> Unit,
+    onToggleLongPressBoost: (Boolean) -> Unit,
     onTogglePreservePitch: (Boolean) -> Unit,
     onToggleBlockAppPrompts: (Boolean) -> Unit,
     onToggleDesktopMode: () -> Unit,
@@ -1099,8 +1101,14 @@ private fun SettingsDialog(
 
                 HorizontalDivider(color = SurfaceElevated)
 
+                SettingSwitchRow(
+                    title = "长按视频画面加速",
+                    subtitle = "在视频任意区域长按 0.3 秒临时加速，松手恢复原倍速",
+                    checked = uiState.longPressBoostEnabled,
+                    onCheckedChange = onToggleLongPressBoost
+                )
                 Text(
-                    text = "长按临时加速倍率：${formatSpeed(uiState.boostSpeed)}",
+                    text = "长按画面目标倍速：${formatSpeed(uiState.boostSpeed)}",
                     color = TextPrimary,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Medium
@@ -1111,7 +1119,7 @@ private fun SettingsDialog(
                         val snapped = (raw * 4f).roundToInt() / 4f
                         onBoostSpeedChange(snapped)
                     },
-                    valueRange = 2.0f..8.0f,
+                    valueRange = 1.5f..8.0f,
                     colors = SliderDefaults.colors(
                         thumbColor = BiliCyan,
                         activeTrackColor = BiliCyan,
@@ -1196,6 +1204,91 @@ private fun SettingsDialog(
                 colors = ButtonDefaults.buttonColors(containerColor = BiliPink)
             ) {
                 Text("完成", color = Color.White)
+            }
+        }
+    )
+}
+
+@Composable
+private fun BoostSpeedPickerDialog(
+    boostSpeed: Float,
+    enabled: Boolean,
+    onToggleEnabled: (Boolean) -> Unit,
+    onSelectBoostSpeed: (Float) -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = SurfaceCard,
+        title = {
+            Text(
+                text = "长按视频画面倍速",
+                color = TextPrimary,
+                fontSize = 17.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                SettingSwitchRow(
+                    title = "启用长按画面加速",
+                    subtitle = "在视频画面任意位置长按约 0.3 秒即可加速，松手恢复原倍速",
+                    checked = enabled,
+                    onCheckedChange = onToggleEnabled
+                )
+
+                Text(
+                    text = "当前长按倍速：${formatSpeed(boostSpeed)}",
+                    color = BiliCyan,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold
+                )
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    SpeedPrefs.BOOST_PRESET_SPEEDS.forEach { speed ->
+                        val selected = kotlin.math.abs(boostSpeed - speed) < 0.03f
+                        SpeedChip(
+                            label = formatSpeed(speed),
+                            selected = selected,
+                            onClick = { onSelectBoostSpeed(speed) }
+                        )
+                    }
+                }
+
+                Slider(
+                    value = boostSpeed,
+                    onValueChange = { raw ->
+                        val snapped = (raw * 4f).roundToInt() / 4f
+                        onSelectBoostSpeed(snapped)
+                    },
+                    valueRange = 1.5f..8.0f,
+                    colors = SliderDefaults.colors(
+                        thumbColor = BiliCyan,
+                        activeTrackColor = BiliCyan,
+                        inactiveTrackColor = SurfaceElevated
+                    )
+                )
+
+                if (boostSpeed > 4.0f) {
+                    Text(
+                        text = "提示：部分系统 WebView 超过 4.0x 时可能自动静音，2.5x ~ 4.0x 为最佳有声体验。",
+                        color = TextSecondary,
+                        fontSize = 11.sp
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onDismiss,
+                colors = ButtonDefaults.buttonColors(containerColor = BiliPink)
+            ) {
+                Text("确定", color = Color.White)
             }
         }
     )
