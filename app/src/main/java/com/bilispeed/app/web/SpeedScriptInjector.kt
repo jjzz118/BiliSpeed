@@ -174,7 +174,13 @@ object SpeedScriptInjector {
                                 '  pointer-events: none !important;',
                                 '  transition: none !important;',
                                 '}',
-                                '/* Desktop Bilibili homepage: pull protruding roll button inside and center grid without touching scroll */',
+                                '/* Desktop Bilibili homepage: sync body & feed min-width to header (1100px) so 0px right gutter, without touching scroll */',
+                                'html.bilispeed-desktop-home body,',
+                                'html.bilispeed-desktop-home #i_cecream,',
+                                'html.bilispeed-desktop-home .bili-feed4 {',
+                                '  min-width: 1100px !important;',
+                                '  width: 100% !important;',
+                                '}',
                                 'html.bilispeed-desktop-home .palette-button-wrap,',
                                 'html.bilispeed-desktop-home .fixed-sidenav-storage {',
                                 '  display: none !important;',
@@ -191,8 +197,8 @@ object SpeedScriptInjector {
                                 '  max-width: 100% !important;',
                                 '  margin-left: auto !important;',
                                 '  margin-right: auto !important;',
-                                '  padding-left: 20px !important;',
-                                '  padding-right: 20px !important;',
+                                '  padding-left: 36px !important;',
+                                '  padding-right: 36px !important;',
                                 '  box-sizing: border-box !important;',
                                 '}',
                                 'html.bilispeed-desktop-home .recommended-container_floor-aside,',
@@ -257,15 +263,17 @@ object SpeedScriptInjector {
                                     'position: fixed',
                                     'top: 10px',
                                     'left: 50%',
-                                    'transform: translateX(-50%)',
+                                    'transform: translateX(-50%) translateY(-6px) scale(0.94)',
+                                    'opacity: 0',
+                                    'transition: opacity 0.16s ease, transform 0.18s cubic-bezier(0.2, 0.85, 0.25, 1)',
                                     'z-index: 2147483647',
-                                    'background: rgba(0, 0, 0, 0.44)',
-                                    'backdrop-filter: blur(6px)',
-                                    '-webkit-backdrop-filter: blur(6px)',
-                                    'color: rgba(255, 255, 255, 0.92)',
+                                    'background: rgba(0, 0, 0, 0.46)',
+                                    'backdrop-filter: blur(8px)',
+                                    '-webkit-backdrop-filter: blur(8px)',
+                                    'color: rgba(255, 255, 255, 0.94)',
                                     'border: 1px solid rgba(255, 255, 255, 0.16)',
                                     'border-radius: 999px',
-                                    'padding: 3px 10px',
+                                    'padding: 3px 11px',
                                     'font-size: 11px',
                                     'font-weight: 600',
                                     'letter-spacing: 0.3px',
@@ -279,13 +287,20 @@ object SpeedScriptInjector {
                             }
                             hud.textContent = '▶▶ ' + formatSpeedLabel(speedVal);
                             hud.style.display = 'block';
+                            requestAnimationFrame(function() {
+                                hud.style.opacity = '1';
+                                hud.style.transform = 'translateX(-50%) translateY(0) scale(1)';
+                            });
                         } catch (_) {}
                     }
 
                     function hideBoostHud() {
                         try {
                             var hud = document.getElementById('bilispeed-hold-hud');
-                            if (hud) hud.style.display = 'none';
+                            if (hud) {
+                                hud.style.opacity = '0';
+                                hud.style.transform = 'translateX(-50%) translateY(-6px) scale(0.94)';
+                            }
                         } catch (_) {}
                     }
 
