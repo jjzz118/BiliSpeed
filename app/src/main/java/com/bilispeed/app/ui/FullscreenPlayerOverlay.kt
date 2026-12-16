@@ -42,6 +42,8 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -72,12 +74,14 @@ import com.bilispeed.app.ui.components.BoltIcon
 import com.bilispeed.app.ui.components.LockIcon
 import com.bilispeed.app.ui.components.PauseIcon
 import com.bilispeed.app.ui.components.PlayIcon
+import com.bilispeed.app.ui.components.SlidersIcon
 import com.bilispeed.app.ui.components.SunIcon
 import com.bilispeed.app.ui.components.VolumeIcon
 import com.bilispeed.app.ui.theme.BiliCyan
 import com.bilispeed.app.ui.theme.BiliPink
 import com.bilispeed.app.web.EpisodeOption
 import com.bilispeed.app.web.MediaPlaybackState
+import com.bilispeed.app.web.PlayerDisplayConfig
 import com.bilispeed.app.web.QualityOption
 import com.bilispeed.app.web.SubtitleOption
 import kotlinx.coroutines.Job
@@ -99,6 +103,7 @@ private enum class FullscreenModal {
     SPEED,
     QUALITY,
     SUBTITLE,
+    DANMAKU,
     EPISODE
 }
 
@@ -109,10 +114,7 @@ fun CustomFullscreenPlayerOverlay(
     targetSpeed: Float,
     boostSpeed: Float,
     longPressBoostEnabled: Boolean,
-    subtitleBottomPx: Int,
-    subtitleBgAlpha: Float,
-    subtitleFontScale: Float,
-    videoFillCover: Boolean,
+    displayConfig: PlayerDisplayConfig,
     getBrightness: () -> Float,
     setBrightness: (Float) -> Unit,
     getVolume: () -> Float,
@@ -126,10 +128,7 @@ fun CustomFullscreenPlayerOverlay(
     onToggleDanmaku: (Boolean) -> Unit,
     onSelectQuality: (Int) -> Unit,
     onSelectSubtitle: (Int) -> Unit,
-    onSubtitleBottomPxChange: (Int) -> Unit,
-    onSubtitleBgAlphaChange: (Float) -> Unit,
-    onSubtitleFontScaleChange: (Float) -> Unit,
-    onToggleVideoFillCover: () -> Unit,
+    onUpdateDisplayConfig: (PlayerDisplayConfig) -> Unit,
     onControlsVisibleChange: (Boolean) -> Unit,
     onSelectEpisode: (Int) -> Unit,
     onNextEpisode: () -> Unit
@@ -541,12 +540,12 @@ fun CustomFullscreenPlayerOverlay(
 
                 // Video aspect fill toggle (contain vs cover)
                 PlayerTopPill(
-                    text = if (videoFillCover) "铺满" else "适应",
+                    text = if (displayConfig.videoFillCover) "铺满" else "适应",
                     accent = false,
-                    cyanAccent = videoFillCover,
+                    cyanAccent = displayConfig.videoFillCover,
                     onClick = {
                         interactionTick++
-                        onToggleVideoFillCover()
+                        onUpdateDisplayConfig(displayConfig.copy(videoFillCover = !displayConfig.videoFillCover))
                     }
                 )
             }
@@ -650,13 +649,16 @@ fun CustomFullscreenPlayerOverlay(
                             }
                         }
 
-                        // Danmaku toggle right next to playback controls (Bilibili native placement)
-                        PlayerTopPill(
-                            text = if (mediaState.danmakuVisible) "弹幕 开" else "弹幕 关",
-                            accent = mediaState.danmakuVisible,
-                            onClick = {
+                        // Native-style Danmaku split capsule: left toggles ON/OFF, right opens full Danmaku settings
+                        DanmakuSplitCapsule(
+                            enabled = mediaState.danmakuVisible,
+                            onToggle = {
                                 interactionTick++
                                 onToggleDanmaku(!mediaState.danmakuVisible)
+                            },
+                            onOpenSettings = {
+                                interactionTick++
+                                activeModal = FullscreenModal.DANMAKU
                             }
                         )
                     }
@@ -899,25 +901,50 @@ fun CustomFullscreenPlayerOverlay(
                 hasSubtitles = mediaState.hasSubtitles,
                 subtitleEnabled = mediaState.subtitleEnabled,
                 subtitles = mediaState.subtitles,
-                subtitleBottomPx = subtitleBottomPx,
-                subtitleBgAlpha = subtitleBgAlpha,
-                subtitleFontScale = subtitleFontScale,
+                subtitleBottomPx = displayConfig.subtitleBottomPx,
+                subtitleBgAlpha = displayConfig.subtitleBgAlpha,
+                subtitleFontScale = displayConfig.subtitleFontScale,
                 onSelect = { idx ->
                     onSelectSubtitle(idx)
                 },
-                onBottomPxChange = onSubtitleBottomPxChange,
-                onBgAlphaChange = onSubtitleBgAlphaChange,
-                onFontScaleChange = onSubtitleFontScaleChange,
+                onBottomPxChange = { px ->
+                    onUpdateDisplayConfig(displayConfig.copy(subtitleBottomPx = px))
+                },
+                onBgAlphaChange = { alpha ->
+                    onUpdateDisplayConfig(displayConfig.copy(subtitleBgAlpha = alpha))
+                },
+                onFontScaleChange = { scale ->
+                    onUpdateDisplayConfig(displayConfig.copy(subtitleFontScale = scale))
+                },
                 onResetStyle = {
-                    onSubtitleBottomPxChange(16)
-                    onSubtitleBgAlphaChange(0.0f)
-                    onSubtitleFontScaleChange(1.0f)
+                    onUpdateDisplayConfig(
+                        displayConfig.copy(
+                            subtitleBottomPx = 16,
+                            subtitleBgAlpha = 0.0f,
+                            subtitleFontScale = 1.0f
+                        )
+                    )
                 },
                 onDismiss = { activeModal = FullscreenModal.NONE }
             )
         }
 
-        // 10. In-Fullscreen Episode Picker Modal (multi-P / collection / bangumi)
+        // 10. In-Fullscreen Native-Grade Danmaku Settings Modal (live preview)
+        AnimatedVisibility(
+            visible = activeModal == FullscreenModal.DANMAKU,
+            enter = fadeIn(tween(160)),
+            exit = fadeOut(tween(140))
+        ) {
+            DanmakuSettingsModal(
+                danmakuEnabled = mediaState.danmakuVisible,
+                displayConfig = displayConfig,
+                onToggleDanmaku = onToggleDanmaku,
+                onUpdateDisplayConfig = onUpdateDisplayConfig,
+                onDismiss = { activeModal = FullscreenModal.NONE }
+            )
+        }
+
+        // 11. In-Fullscreen Episode Picker Modal (multi-P / collection / bangumi)
         AnimatedVisibility(
             visible = activeModal == FullscreenModal.EPISODE,
             enter = fadeIn(tween(160)),
@@ -1346,6 +1373,359 @@ private fun QualityPickerModal(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun DanmakuSplitCapsule(
+    enabled: Boolean,
+    onToggle: () -> Unit,
+    onOpenSettings: () -> Unit
+) {
+    val bg = if (enabled) BiliPink.copy(alpha = 0.26f) else Color(0x36FFFFFF)
+    val borderColor = if (enabled) BiliPink.copy(alpha = 0.72f) else Color(0x38FFFFFF)
+    val fg = if (enabled) BiliPink else Color.White
+
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = bg,
+        border = BorderStroke(1.dp, borderColor),
+        modifier = Modifier
+            .height(32.dp)
+            .clip(RoundedCornerShape(999.dp))
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .clickable(onClick = onToggle)
+                    .padding(start = 11.dp, end = 9.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = if (enabled) "弹幕 开" else "弹幕 关",
+                    color = fg,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .width(1.dp)
+                    .height(14.dp)
+                    .background(if (enabled) BiliPink.copy(alpha = 0.45f) else Color(0x40FFFFFF))
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .clickable(onClick = onOpenSettings)
+                    .padding(start = 8.dp, end = 10.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                SlidersIcon(color = fg, size = 13.dp)
+            }
+        }
+    }
+}
+
+@Composable
+private fun DanmakuSettingsModal(
+    danmakuEnabled: Boolean,
+    displayConfig: PlayerDisplayConfig,
+    onToggleDanmaku: (Boolean) -> Unit,
+    onUpdateDisplayConfig: (PlayerDisplayConfig) -> Unit,
+    onDismiss: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.08f))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onDismiss
+            ),
+        contentAlignment = Alignment.CenterEnd
+    ) {
+        Surface(
+            color = Color(0xE0151822),
+            border = BorderStroke(1.dp, Color(0x28FFFFFF)),
+            modifier = Modifier
+                .fillMaxHeight()
+                .width(272.dp)
+                .displayCutoutPadding()
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {}
+                )
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "弹幕设置",
+                        color = Color.White,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "重置",
+                            color = Color.White.copy(alpha = 0.72f),
+                            fontSize = 12.sp,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable {
+                                    onUpdateDisplayConfig(
+                                        displayConfig.copy(
+                                            danmakuOpacity = 0.85f,
+                                            danmakuAreaPercent = 100,
+                                            danmakuFontScale = 1.0f,
+                                            danmakuBlockTop = false,
+                                            danmakuBlockBottom = false,
+                                            danmakuBlockScroll = false,
+                                            danmakuBlockColor = false
+                                        )
+                                    )
+                                }
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = BiliPink.copy(alpha = 0.25f),
+                            modifier = Modifier
+                                .height(28.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable(onClick = onDismiss)
+                        ) {
+                            Box(
+                                modifier = Modifier.padding(horizontal = 10.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text("完成", color = BiliPink, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+
+                // Master Danmaku switch
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = Color(0x18FFFFFF),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = if (danmakuEnabled) "弹幕已开启" else "弹幕已关闭",
+                            color = if (danmakuEnabled) BiliPink else Color.White.copy(alpha = 0.78f),
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Switch(
+                            checked = danmakuEnabled,
+                            onCheckedChange = onToggleDanmaku,
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Color.White,
+                                checkedTrackColor = BiliPink,
+                                uncheckedThumbColor = Color.White,
+                                uncheckedTrackColor = Color(0x44FFFFFF)
+                            )
+                        )
+                    }
+                }
+
+                // Opacity slider
+                DanmakuPinkSlider(
+                    title = "弹幕不透明度",
+                    valueLabel = "${(displayConfig.danmakuOpacity * 100).roundToInt()}%",
+                    value = displayConfig.danmakuOpacity,
+                    valueRange = 0.10f..1.0f,
+                    onValueChange = { raw ->
+                        val snapped = (raw * 20f).roundToInt() / 20f
+                        onUpdateDisplayConfig(displayConfig.copy(danmakuOpacity = snapped.coerceIn(0.10f, 1.0f)))
+                    }
+                )
+
+                // Font scale slider
+                DanmakuPinkSlider(
+                    title = "弹幕字号",
+                    valueLabel = "${(displayConfig.danmakuFontScale * 100).roundToInt()}%",
+                    value = displayConfig.danmakuFontScale,
+                    valueRange = 0.60f..1.50f,
+                    onValueChange = { raw ->
+                        val snapped = (raw * 20f).roundToInt() / 20f
+                        onUpdateDisplayConfig(displayConfig.copy(danmakuFontScale = snapped.coerceIn(0.60f, 1.50f)))
+                    }
+                )
+
+                // Display area selector
+                Text(
+                    text = "显示区域",
+                    color = Color.White.copy(alpha = 0.85f),
+                    fontSize = 12.sp
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    val areas = listOf(25 to "1/4屏", 50 to "半屏", 75 to "3/4屏", 100 to "满屏")
+                    areas.forEach { (pct, label) ->
+                        val selected = displayConfig.danmakuAreaPercent == pct
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (selected) BiliPink.copy(alpha = 0.28f) else Color(0x18FFFFFF),
+                            border = if (selected) BorderStroke(1.dp, BiliPink) else null,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(32.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable {
+                                    onUpdateDisplayConfig(displayConfig.copy(danmakuAreaPercent = pct))
+                                }
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = label,
+                                    color = if (selected) BiliPink else Color.White,
+                                    fontSize = 11.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
+                                )
+                            }
+                        }
+                    }
+                }
+
+                HorizontalDivider(color = Color(0x24FFFFFF))
+
+                Text(
+                    text = "按类型屏蔽",
+                    color = Color.White.copy(alpha = 0.85f),
+                    fontSize = 12.sp
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    DanmakuFilterChip(
+                        label = "屏蔽滚动",
+                        active = displayConfig.danmakuBlockScroll,
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            onUpdateDisplayConfig(displayConfig.copy(danmakuBlockScroll = !displayConfig.danmakuBlockScroll))
+                        }
+                    )
+                    DanmakuFilterChip(
+                        label = "屏蔽顶部",
+                        active = displayConfig.danmakuBlockTop,
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            onUpdateDisplayConfig(displayConfig.copy(danmakuBlockTop = !displayConfig.danmakuBlockTop))
+                        }
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    DanmakuFilterChip(
+                        label = "屏蔽底部",
+                        active = displayConfig.danmakuBlockBottom,
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            onUpdateDisplayConfig(displayConfig.copy(danmakuBlockBottom = !displayConfig.danmakuBlockBottom))
+                        }
+                    )
+                    DanmakuFilterChip(
+                        label = "屏蔽彩色",
+                        active = displayConfig.danmakuBlockColor,
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            onUpdateDisplayConfig(displayConfig.copy(danmakuBlockColor = !displayConfig.danmakuBlockColor))
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DanmakuPinkSlider(
+    title: String,
+    valueLabel: String,
+    value: Float,
+    valueRange: ClosedFloatingPointRange<Float>,
+    onValueChange: (Float) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(text = title, color = Color.White.copy(alpha = 0.85f), fontSize = 12.sp)
+            Text(text = valueLabel, color = BiliPink, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+        }
+        Slider(
+            value = value.coerceIn(valueRange.start, valueRange.endInclusive),
+            onValueChange = onValueChange,
+            valueRange = valueRange,
+            colors = SliderDefaults.colors(
+                thumbColor = BiliPink,
+                activeTrackColor = BiliPink,
+                inactiveTrackColor = Color(0x38FFFFFF)
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(28.dp)
+        )
+    }
+}
+
+@Composable
+private fun DanmakuFilterChip(
+    label: String,
+    active: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(9.dp),
+        color = if (active) BiliPink.copy(alpha = 0.28f) else Color(0x18FFFFFF),
+        border = if (active) BorderStroke(1.dp, BiliPink) else null,
+        modifier = modifier
+            .height(34.dp)
+            .clip(RoundedCornerShape(9.dp))
+            .clickable(onClick = onClick)
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Text(
+                text = label,
+                color = if (active) BiliPink else Color.White,
+                fontSize = 12.sp,
+                fontWeight = if (active) FontWeight.Bold else FontWeight.Normal
+            )
         }
     }
 }

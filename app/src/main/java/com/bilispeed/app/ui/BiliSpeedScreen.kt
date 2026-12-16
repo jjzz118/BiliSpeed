@@ -94,6 +94,7 @@ import com.bilispeed.app.ui.theme.BiliPink
 import com.bilispeed.app.ui.theme.LocalBiliColors
 import com.bilispeed.app.update.ReleaseInfo
 import com.bilispeed.app.web.MediaPlaybackState
+import com.bilispeed.app.web.PlayerDisplayConfig
 import java.io.File
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -132,10 +133,7 @@ data class PlayerUiState(
     val autoDetectClipboard: Boolean = true,
     val themeMode: Int = SpeedPrefs.THEME_SYSTEM,
     val fullscreenBadgeMode: Int = SpeedPrefs.BADGE_AUTO_EDGE,
-    val subtitleBottomPx: Int = 16,
-    val subtitleBgAlpha: Float = 0.0f,
-    val subtitleFontScale: Float = 1.0f,
-    val videoFillCover: Boolean = false,
+    val displayConfig: PlayerDisplayConfig = PlayerDisplayConfig(),
     val updateSource: String = "",
     val downloadProxyPrefix: String = "",
     val autoCheckUpdate: Boolean = true,
@@ -170,10 +168,7 @@ fun BiliSpeedScreen(
     onToggleDanmaku: (Boolean) -> Unit,
     onSelectQuality: (Int) -> Unit,
     onSelectSubtitle: (Int) -> Unit,
-    onSubtitleBottomPxChange: (Int) -> Unit,
-    onSubtitleBgAlphaChange: (Float) -> Unit,
-    onSubtitleFontScaleChange: (Float) -> Unit,
-    onToggleVideoFillCover: () -> Unit,
+    onUpdateDisplayConfig: (PlayerDisplayConfig) -> Unit,
     onFsControlsVisibleChange: (Boolean) -> Unit,
     onSelectEpisode: (Int) -> Unit,
     onNextEpisode: () -> Unit,
@@ -411,10 +406,7 @@ fun BiliSpeedScreen(
                     targetSpeed = uiState.targetSpeed,
                     boostSpeed = uiState.boostSpeed,
                     longPressBoostEnabled = uiState.longPressBoostEnabled,
-                    subtitleBottomPx = uiState.subtitleBottomPx,
-                    subtitleBgAlpha = uiState.subtitleBgAlpha,
-                    subtitleFontScale = uiState.subtitleFontScale,
-                    videoFillCover = uiState.videoFillCover,
+                    displayConfig = uiState.displayConfig,
                     getBrightness = getBrightness,
                     setBrightness = setBrightness,
                     getVolume = getVolume,
@@ -428,10 +420,7 @@ fun BiliSpeedScreen(
                     onToggleDanmaku = onToggleDanmaku,
                     onSelectQuality = onSelectQuality,
                     onSelectSubtitle = onSelectSubtitle,
-                    onSubtitleBottomPxChange = onSubtitleBottomPxChange,
-                    onSubtitleBgAlphaChange = onSubtitleBgAlphaChange,
-                    onSubtitleFontScaleChange = onSubtitleFontScaleChange,
-                    onToggleVideoFillCover = onToggleVideoFillCover,
+                    onUpdateDisplayConfig = onUpdateDisplayConfig,
                     onControlsVisibleChange = onFsControlsVisibleChange,
                     onSelectEpisode = onSelectEpisode,
                     onNextEpisode = onNextEpisode

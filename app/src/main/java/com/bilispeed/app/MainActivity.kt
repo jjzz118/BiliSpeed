@@ -39,6 +39,7 @@ import com.bilispeed.app.update.ReleaseInfo
 import com.bilispeed.app.update.UpdateCheckResult
 import com.bilispeed.app.util.BiliUrlParser
 import com.bilispeed.app.web.BiliWebBridge
+import com.bilispeed.app.web.PlayerDisplayConfig
 import com.bilispeed.app.web.SpeedScriptInjector
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -76,10 +77,19 @@ class MainActivity : ComponentActivity() {
             autoDetectClipboard = prefs.autoDetectClipboard,
             themeMode = prefs.themeMode,
             fullscreenBadgeMode = prefs.fullscreenBadgeMode,
-            subtitleBottomPx = prefs.subtitleBottomPx,
-            subtitleBgAlpha = prefs.subtitleBgAlpha,
-            subtitleFontScale = prefs.subtitleFontScale,
-            videoFillCover = prefs.videoFillCover,
+            displayConfig = PlayerDisplayConfig(
+                subtitleBottomPx = prefs.subtitleBottomPx,
+                subtitleBgAlpha = prefs.subtitleBgAlpha,
+                subtitleFontScale = prefs.subtitleFontScale,
+                videoFillCover = prefs.videoFillCover,
+                danmakuOpacity = prefs.danmakuOpacity,
+                danmakuAreaPercent = prefs.danmakuAreaPercent,
+                danmakuFontScale = prefs.danmakuFontScale,
+                danmakuBlockTop = prefs.danmakuBlockTop,
+                danmakuBlockBottom = prefs.danmakuBlockBottom,
+                danmakuBlockScroll = prefs.danmakuBlockScroll,
+                danmakuBlockColor = prefs.danmakuBlockColor
+            ),
             updateSource = prefs.updateSource,
             downloadProxyPrefix = prefs.downloadProxyPrefix,
             autoCheckUpdate = prefs.autoCheckUpdate
@@ -173,29 +183,8 @@ class MainActivity : ComponentActivity() {
                     onSelectSubtitle = { index ->
                         webView.evaluateJavascript(SpeedScriptInjector.buildSelectSubtitleScript(index), null)
                     },
-                    onSubtitleBottomPxChange = { px ->
-                        val clamped = px.coerceIn(0, 180)
-                        prefs.subtitleBottomPx = clamped
-                        uiState = uiState.copy(subtitleBottomPx = clamped)
-                        pushSpeedConfigToPage()
-                    },
-                    onSubtitleBgAlphaChange = { alpha ->
-                        val clamped = alpha.coerceIn(0f, 0.85f)
-                        prefs.subtitleBgAlpha = clamped
-                        uiState = uiState.copy(subtitleBgAlpha = clamped)
-                        pushSpeedConfigToPage()
-                    },
-                    onSubtitleFontScaleChange = { scale ->
-                        val clamped = scale.coerceIn(0.75f, 1.5f)
-                        prefs.subtitleFontScale = clamped
-                        uiState = uiState.copy(subtitleFontScale = clamped)
-                        pushSpeedConfigToPage()
-                    },
-                    onToggleVideoFillCover = {
-                        val next = !uiState.videoFillCover
-                        prefs.videoFillCover = next
-                        uiState = uiState.copy(videoFillCover = next)
-                        pushSpeedConfigToPage()
+                    onUpdateDisplayConfig = { next ->
+                        updateDisplayConfig(next)
                     },
                     onFsControlsVisibleChange = { visible ->
                         webView.evaluateJavascript(SpeedScriptInjector.buildSetFsControlsVisibleScript(visible), null)
@@ -578,6 +567,30 @@ class MainActivity : ComponentActivity() {
         loadUrl(targetUrl)
     }
 
+    private fun updateDisplayConfig(next: PlayerDisplayConfig) {
+        val sanitized = next.copy(
+            subtitleBottomPx = next.subtitleBottomPx.coerceIn(0, 180),
+            subtitleBgAlpha = next.subtitleBgAlpha.coerceIn(0f, 0.85f),
+            subtitleFontScale = next.subtitleFontScale.coerceIn(0.75f, 1.5f),
+            danmakuOpacity = next.danmakuOpacity.coerceIn(0.10f, 1.0f),
+            danmakuAreaPercent = next.danmakuAreaPercent.coerceIn(25, 100),
+            danmakuFontScale = next.danmakuFontScale.coerceIn(0.60f, 1.50f)
+        )
+        prefs.subtitleBottomPx = sanitized.subtitleBottomPx
+        prefs.subtitleBgAlpha = sanitized.subtitleBgAlpha
+        prefs.subtitleFontScale = sanitized.subtitleFontScale
+        prefs.videoFillCover = sanitized.videoFillCover
+        prefs.danmakuOpacity = sanitized.danmakuOpacity
+        prefs.danmakuAreaPercent = sanitized.danmakuAreaPercent
+        prefs.danmakuFontScale = sanitized.danmakuFontScale
+        prefs.danmakuBlockTop = sanitized.danmakuBlockTop
+        prefs.danmakuBlockBottom = sanitized.danmakuBlockBottom
+        prefs.danmakuBlockScroll = sanitized.danmakuBlockScroll
+        prefs.danmakuBlockColor = sanitized.danmakuBlockColor
+        uiState = uiState.copy(displayConfig = sanitized)
+        pushSpeedConfigToPage()
+    }
+
     private fun injectSpeedScript(view: WebView?) {
         view?.evaluateJavascript(
             SpeedScriptInjector.buildInitAndApplyScript(
@@ -587,10 +600,7 @@ class MainActivity : ComponentActivity() {
                 lockSpeed = uiState.lockSpeed,
                 preservePitch = uiState.preservePitch,
                 blockAppPrompts = uiState.blockAppPrompts,
-                subtitleBottomPx = uiState.subtitleBottomPx,
-                subtitleBgAlpha = uiState.subtitleBgAlpha,
-                subtitleFontScale = uiState.subtitleFontScale,
-                videoFillCover = uiState.videoFillCover
+                display = uiState.displayConfig
             ),
             null
         )
@@ -605,10 +615,7 @@ class MainActivity : ComponentActivity() {
                 lockSpeed = uiState.lockSpeed,
                 preservePitch = uiState.preservePitch,
                 blockAppPrompts = uiState.blockAppPrompts,
-                subtitleBottomPx = uiState.subtitleBottomPx,
-                subtitleBgAlpha = uiState.subtitleBgAlpha,
-                subtitleFontScale = uiState.subtitleFontScale,
-                videoFillCover = uiState.videoFillCover
+                display = uiState.displayConfig
             ),
             null
         )

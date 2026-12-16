@@ -83,6 +83,35 @@ class SpeedPrefs(context: Context) {
         get() = prefs.getBoolean(KEY_VIDEO_FILL_COVER, false)
         set(value) = prefs.edit().putBoolean(KEY_VIDEO_FILL_COVER, value).apply()
 
+    // Native-grade Danmaku settings
+    var danmakuOpacity: Float
+        get() = prefs.getFloat(KEY_DM_OPACITY, 0.85f).coerceIn(0.10f, 1.0f)
+        set(value) = prefs.edit().putFloat(KEY_DM_OPACITY, value.coerceIn(0.10f, 1.0f)).apply()
+
+    var danmakuAreaPercent: Int
+        get() = prefs.getInt(KEY_DM_AREA_PERCENT, 100).coerceIn(25, 100)
+        set(value) = prefs.edit().putInt(KEY_DM_AREA_PERCENT, value.coerceIn(25, 100)).apply()
+
+    var danmakuFontScale: Float
+        get() = prefs.getFloat(KEY_DM_FONT_SCALE, 1.0f).coerceIn(0.60f, 1.50f)
+        set(value) = prefs.edit().putFloat(KEY_DM_FONT_SCALE, value.coerceIn(0.60f, 1.50f)).apply()
+
+    var danmakuBlockTop: Boolean
+        get() = prefs.getBoolean(KEY_DM_BLOCK_TOP, false)
+        set(value) = prefs.edit().putBoolean(KEY_DM_BLOCK_TOP, value).apply()
+
+    var danmakuBlockBottom: Boolean
+        get() = prefs.getBoolean(KEY_DM_BLOCK_BOTTOM, false)
+        set(value) = prefs.edit().putBoolean(KEY_DM_BLOCK_BOTTOM, value).apply()
+
+    var danmakuBlockScroll: Boolean
+        get() = prefs.getBoolean(KEY_DM_BLOCK_SCROLL, false)
+        set(value) = prefs.edit().putBoolean(KEY_DM_BLOCK_SCROLL, value).apply()
+
+    var danmakuBlockColor: Boolean
+        get() = prefs.getBoolean(KEY_DM_BLOCK_COLOR, false)
+        set(value) = prefs.edit().putBoolean(KEY_DM_BLOCK_COLOR, value).apply()
+
     companion object {
         const val MIN_SPEED = 0.25f
         const val MAX_SPEED = 8.0f
@@ -119,5 +148,12 @@ class SpeedPrefs(context: Context) {
         private const val KEY_SUBTITLE_BG_ALPHA = "subtitle_bg_alpha"
         private const val KEY_SUBTITLE_FONT_SCALE = "subtitle_font_scale"
         private const val KEY_VIDEO_FILL_COVER = "video_fill_cover"
+        private const val KEY_DM_OPACITY = "dm_opacity"
+        private const val KEY_DM_AREA_PERCENT = "dm_area_percent"
+        private const val KEY_DM_FONT_SCALE = "dm_font_scale"
+        private const val KEY_DM_BLOCK_TOP = "dm_block_top"
+        private const val KEY_DM_BLOCK_BOTTOM = "dm_block_bottom"
+        private const val KEY_DM_BLOCK_SCROLL = "dm_block_scroll"
+        private const val KEY_DM_BLOCK_COLOR = "dm_block_color"
     }
 }

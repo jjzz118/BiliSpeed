@@ -2,6 +2,20 @@ package com.bilispeed.app.web
 
 import java.util.Locale
 
+data class PlayerDisplayConfig(
+    val subtitleBottomPx: Int = 16,
+    val subtitleBgAlpha: Float = 0.0f,
+    val subtitleFontScale: Float = 1.0f,
+    val videoFillCover: Boolean = false,
+    val danmakuOpacity: Float = 0.85f,
+    val danmakuAreaPercent: Int = 100,
+    val danmakuFontScale: Float = 1.0f,
+    val danmakuBlockTop: Boolean = false,
+    val danmakuBlockBottom: Boolean = false,
+    val danmakuBlockScroll: Boolean = false,
+    val danmakuBlockColor: Boolean = false
+)
+
 object SpeedScriptInjector {
 
     const val MOBILE_USER_AGENT =
@@ -17,15 +31,14 @@ object SpeedScriptInjector {
         lockSpeed: Boolean,
         preservePitch: Boolean,
         blockAppPrompts: Boolean,
-        subtitleBottomPx: Int,
-        subtitleBgAlpha: Float,
-        subtitleFontScale: Float,
-        videoFillCover: Boolean
+        display: PlayerDisplayConfig = PlayerDisplayConfig()
     ): String {
         val speedStr = String.format(Locale.US, "%.2f", speed)
         val boostStr = String.format(Locale.US, "%.2f", boostSpeed)
-        val bgAlphaStr = String.format(Locale.US, "%.2f", subtitleBgAlpha)
-        val fontScaleStr = String.format(Locale.US, "%.2f", subtitleFontScale)
+        val bgAlphaStr = String.format(Locale.US, "%.2f", display.subtitleBgAlpha)
+        val fontScaleStr = String.format(Locale.US, "%.2f", display.subtitleFontScale)
+        val dmOpacityStr = String.format(Locale.US, "%.2f", display.danmakuOpacity)
+        val dmFontScaleStr = String.format(Locale.US, "%.2f", display.danmakuFontScale)
         return """
             (function() {
                 try {
@@ -36,10 +49,17 @@ object SpeedScriptInjector {
                         lock: $lockSpeed,
                         preservePitch: $preservePitch,
                         blockAppPrompts: $blockAppPrompts,
-                        subBottomPx: $subtitleBottomPx,
+                        subBottomPx: ${display.subtitleBottomPx},
                         subBgAlpha: $bgAlphaStr,
                         subFontScale: $fontScaleStr,
-                        videoFillCover: $videoFillCover
+                        videoFillCover: ${display.videoFillCover},
+                        dmOpacity: $dmOpacityStr,
+                        dmAreaPercent: ${display.danmakuAreaPercent},
+                        dmFontScale: $dmFontScaleStr,
+                        dmBlockTop: ${display.danmakuBlockTop},
+                        dmBlockBottom: ${display.danmakuBlockBottom},
+                        dmBlockScroll: ${display.danmakuBlockScroll},
+                        dmBlockColor: ${display.danmakuBlockColor}
                     };
 
                     if (typeof window.__biliSpeedBoosting !== 'boolean') {
@@ -206,7 +226,9 @@ object SpeedScriptInjector {
                                 }
                             }
                             if (!enabled && !closedByBili && !hiddenByUs) {
-                                var subPanel = document.querySelector('.bpx-player-subtitle-panel-text');
+                                var subPanel = document.querySelector(
+                                    '.bili-subtitle-x-subtitle-panel-text, .bpx-player-subtitle-panel-text, [class*="subtitle-panel-text"]'
+                                );
                                 if (subPanel && (subPanel.textContent || '').trim().length > 0) {
                                     hasSub = true;
                                     enabled = true;
@@ -350,17 +372,54 @@ object SpeedScriptInjector {
                         } catch (_) {}
                     }
 
+                    function collectAllRoots(root, out) {
+                        if (!root) return;
+                        out.push(root);
+                        try {
+                            var all = root.querySelectorAll ? root.querySelectorAll('*') : [];
+                            for (var i = 0; i < all.length; i++) {
+                                if (all[i] && all[i].shadowRoot) {
+                                    collectAllRoots(all[i].shadowRoot, out);
+                                }
+                            }
+                        } catch (_) {}
+                    }
+
+                    function syncNativeDanmakuBlockButtons(cfg) {
+                        try {
+                            var settingTrigger = document.querySelector('.bpx-player-dm-setting');
+                            var buttons = document.querySelectorAll('.bpx-player-block-filter-type');
+                            if (settingTrigger && buttons.length === 0 && !window.__biliSpeedDmSettingProbed) {
+                                window.__biliSpeedDmSettingProbed = true;
+                                settingTrigger.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }));
+                                buttons = document.querySelectorAll('.bpx-player-block-filter-type');
+                            }
+                            if (!buttons || buttons.length === 0) return;
+                            var desiredMap = {
+                                'scroll': !!cfg.dmBlockScroll,
+                                'top': !!cfg.dmBlockTop,
+                                'bottom': !!cfg.dmBlockBottom,
+                                'color': !!cfg.dmBlockColor
+                            };
+                            for (var i = 0; i < buttons.length; i++) {
+                                var b = buttons[i];
+                                var ftype = (b.getAttribute('data-ftype') || '').toLowerCase();
+                                if (!(ftype in desiredMap)) continue;
+                                var wantBlocked = desiredMap[ftype];
+                                var isBlocked = b.classList.contains('bpx-player-active') ||
+                                    b.classList.contains('bpx-state-active') ||
+                                    b.classList.contains('active');
+                                if (isBlocked !== wantBlocked) {
+                                    b.click();
+                                }
+                            }
+                        } catch (_) {}
+                    }
+
                     function applyDynamicSubtitleAndVideoStyle() {
                         try {
                             var cfg = window.__biliSpeedCfg;
                             if (!cfg) return;
-                            var styleId = 'bilispeed-subtitle-custom-style';
-                            var style = document.getElementById(styleId);
-                            if (!style) {
-                                style = document.createElement('style');
-                                style.id = styleId;
-                                (document.head || document.documentElement).appendChild(style);
-                            }
 
                             var baseBottom = (typeof cfg.subBottomPx === 'number' && !isNaN(cfg.subBottomPx))
                                 ? Math.max(0, Math.min(180, cfg.subBottomPx))
@@ -374,6 +433,16 @@ object SpeedScriptInjector {
                             var scale = (typeof cfg.subFontScale === 'number' && !isNaN(cfg.subFontScale))
                                 ? Math.max(0.75, Math.min(1.5, cfg.subFontScale))
                                 : 1.0;
+                            var dmOpacity = (typeof cfg.dmOpacity === 'number' && !isNaN(cfg.dmOpacity))
+                                ? Math.max(0.10, Math.min(1.0, cfg.dmOpacity))
+                                : 0.85;
+                            var dmArea = (typeof cfg.dmAreaPercent === 'number' && !isNaN(cfg.dmAreaPercent))
+                                ? Math.max(25, Math.min(100, cfg.dmAreaPercent))
+                                : 100;
+                            var dmScale = (typeof cfg.dmFontScale === 'number' && !isNaN(cfg.dmFontScale))
+                                ? Math.max(0.60, Math.min(1.50, cfg.dmFontScale))
+                                : 1.0;
+
                             var outlineShadow = alpha < 0.35
                                 ? '0 1px 3px rgba(0,0,0,0.96), 0 0 6px rgba(0,0,0,0.88), 1px 0 1px rgba(0,0,0,0.92), -1px 0 1px rgba(0,0,0,0.92), 0 -1px 1px rgba(0,0,0,0.92)'
                                 : '0 1px 2px rgba(0,0,0,0.75)';
@@ -381,15 +450,21 @@ object SpeedScriptInjector {
                             var bgRgba = 'rgba(0, 0, 0, ' + alpha.toFixed(2) + ')';
                             var radiusPx = alpha > 0.02 ? '6px' : '0px';
                             var padVal = alpha > 0.02 ? '2px 8px' : '1px 4px';
+                            var subFontVw = (2.35 * scale).toFixed(2) + 'vw';
                             var fitMode = cfg.videoFillCover ? 'cover' : 'contain';
+                            var clipBottomPct = Math.max(0, 100 - dmArea);
+                            var clipVal = clipBottomPct > 0 ? ('inset(0 0 ' + clipBottomPct + '% 0)') : 'none';
 
-                            style.textContent = [
-                                '/* Fullscreen subtitle wrapper: full viewport reference frame so bottom offset works accurately */',
+                            var cssLines = [
+                                '/* Fullscreen subtitle wrapper: full viewport frame covering BOTH bili-subtitle-x and bpx-player-subtitle */',
                                 'html.bilispeed-custom-fs .bpx-player-subtitle-wrap,',
-                                ':fullscreen .bpx-player-subtitle-wrap,',
-                                ':-webkit-full-screen .bpx-player-subtitle-wrap,',
+                                'html.bilispeed-custom-fs .bili-subtitle-x-subtitle-panel,',
                                 'html.bilispeed-custom-fs .bpx-player-subtitle-panel,',
+                                ':fullscreen .bpx-player-subtitle-wrap,',
+                                ':fullscreen .bili-subtitle-x-subtitle-panel,',
                                 ':fullscreen .bpx-player-subtitle-panel,',
+                                ':-webkit-full-screen .bpx-player-subtitle-wrap,',
+                                ':-webkit-full-screen .bili-subtitle-x-subtitle-panel,',
                                 ':-webkit-full-screen .bpx-player-subtitle-panel {',
                                 '  position: absolute !important;',
                                 '  top: 0 !important;',
@@ -404,13 +479,16 @@ object SpeedScriptInjector {
                                 '  pointer-events: none !important;',
                                 '  z-index: 25 !important;',
                                 '}',
-                                '/* Real Bilibili positioning container (.bpx-player-subtitle-panel-position) */',
+                                '/* Position container: works for bili-subtitle-x-subtitle-panel-position AND bpx-player-subtitle-panel-position */',
+                                'html.bilispeed-custom-fs .bili-subtitle-x-subtitle-panel-position,',
                                 'html.bilispeed-custom-fs .bpx-player-subtitle-panel-position,',
-                                'html.bilispeed-custom-fs .bpx-player-subtitle-panel-position[data-position],',
+                                'html.bilispeed-custom-fs [class*="subtitle-panel-position"],',
+                                ':fullscreen .bili-subtitle-x-subtitle-panel-position,',
                                 ':fullscreen .bpx-player-subtitle-panel-position,',
-                                ':fullscreen .bpx-player-subtitle-panel-position[data-position],',
+                                ':fullscreen [class*="subtitle-panel-position"],',
+                                ':-webkit-full-screen .bili-subtitle-x-subtitle-panel-position,',
                                 ':-webkit-full-screen .bpx-player-subtitle-panel-position,',
-                                ':-webkit-full-screen .bpx-player-subtitle-panel-position[data-position] {',
+                                ':-webkit-full-screen [class*="subtitle-panel-position"] {',
                                 '  position: absolute !important;',
                                 '  bottom: ' + effectiveBottom + 'px !important;',
                                 '  top: auto !important;',
@@ -420,21 +498,30 @@ object SpeedScriptInjector {
                                 '  padding: 0 !important;',
                                 '  width: auto !important;',
                                 '  max-width: 92% !important;',
-                                '  transform: translateX(-50%) scale(' + scale.toFixed(2) + ') !important;',
-                                '  transform-origin: bottom center !important;',
-                                '  transition: bottom 0.22s cubic-bezier(0.2, 0.85, 0.25, 1), transform 0.16s ease !important;',
+                                '  transform: translateX(-50%) !important;',
+                                '  transition: bottom 0.22s cubic-bezier(0.2, 0.85, 0.25, 1) !important;',
                                 '}',
-                                '/* Clear outer wrapper backgrounds so alpha never double-stacks */',
+                                '/* Clear outer wrapper backgrounds so transparency is 100% clean */',
+                                '.bili-subtitle-x-subtitle-panel-position,',
+                                '.bili-subtitle-x-subtitle-panel-major-group,',
+                                '.bili-subtitle-x-subtitle-panel-minor-group,',
                                 '.bpx-player-subtitle-panel-position,',
                                 '.bpx-player-subtitle-panel-major-group,',
                                 '.bpx-player-subtitle-panel-minor-group,',
-                                '.bpx-player-subtitle-panel-item {',
+                                '.bpx-player-subtitle-panel-item,',
+                                '[class*="subtitle-panel-position"],',
+                                '[class*="subtitle-panel-major-group"],',
+                                '[class*="subtitle-panel-minor-group"] {',
                                 '  background: transparent !important;',
                                 '  background-color: transparent !important;',
                                 '  box-shadow: none !important;',
                                 '}',
-                                '/* Apply personalized background alpha & crisp cinema outline directly to subtitle text */',
+                                '/* Personalized subtitle text background opacity & cinema outline */',
+                                '.bili-subtitle-x-subtitle-panel-text,',
                                 '.bpx-player-subtitle-panel-text,',
+                                '[class*="subtitle-panel-text"],',
+                                '.bili-subtitle-x-subtitle-panel-major-group > span,',
+                                '.bili-subtitle-x-subtitle-panel-minor-group > span,',
                                 '.bpx-player-subtitle-panel-major-group > span,',
                                 '.bpx-player-subtitle-panel-minor-group > span {',
                                 '  background: ' + bgRgba + ' !important;',
@@ -445,16 +532,36 @@ object SpeedScriptInjector {
                                 '  padding: ' + padVal + ' !important;',
                                 '  box-shadow: none !important;',
                                 '}',
+                                '.bili-subtitle-x-subtitle-panel-text *,',
                                 '.bpx-player-subtitle-panel-text *,',
-                                '.bpx-player-subtitle-panel-major-group > span *,',
-                                '.bpx-player-subtitle-panel-minor-group > span * {',
+                                '[class*="subtitle-panel-text"] * {',
                                 '  background: transparent !important;',
                                 '  background-color: transparent !important;',
                                 '  text-shadow: inherit !important;',
                                 '}',
+                                '/* Fullscreen direct font-size scaling (clean, zero transform conflict) */',
+                                'html.bilispeed-custom-fs .bili-subtitle-x-subtitle-panel-text,',
+                                'html.bilispeed-custom-fs .bpx-player-subtitle-panel-text,',
+                                'html.bilispeed-custom-fs [class*="subtitle-panel-text"],',
+                                ':fullscreen .bili-subtitle-x-subtitle-panel-text,',
+                                ':fullscreen [class*="subtitle-panel-text"],',
+                                ':-webkit-full-screen .bili-subtitle-x-subtitle-panel-text,',
+                                ':-webkit-full-screen [class*="subtitle-panel-text"] {',
+                                '  font-size: ' + subFontVw + ' !important;',
+                                '  line-height: 1.32 !important;',
+                                '}',
                                 'video::cue {',
                                 '  background-color: ' + bgRgba + ' !important;',
                                 '  text-shadow: ' + outlineShadow + ' !important;',
+                                '}',
+                                '/* Native-grade Danmaku opacity & display area (works on both DOM and Canvas layers) */',
+                                'html:not(.bilispeed-hide-danmaku) .bpx-player-render-dm-wrap,',
+                                'html:not(.bilispeed-hide-danmaku) .bpx-player-dm-wrap {',
+                                '  opacity: ' + dmOpacity.toFixed(2) + ' !important;',
+                                '  visibility: visible !important;',
+                                '  pointer-events: none !important;',
+                                '  clip-path: ' + clipVal + ' !important;',
+                                '  -webkit-clip-path: ' + clipVal + ' !important;',
                                 '}',
                                 '/* Fullscreen video aspect fill (contain vs cover) */',
                                 'html.bilispeed-custom-fs video,',
@@ -467,41 +574,144 @@ object SpeedScriptInjector {
                                 '  width: 100% !important;',
                                 '  height: 100% !important;',
                                 '}'
-                            ].join('\n');
+                            ];
 
-                            // Also directly sync live DOM nodes to override any inline !important styles Bilibili writes per cue
-                            var posNodes = document.querySelectorAll('.bpx-player-subtitle-panel-position');
-                            for (var p = 0; p < posNodes.length; p++) {
-                                var ps = posNodes[p].style;
-                                if (window.__biliSpeedNativeFsActive) {
-                                    ps.setProperty('position', 'absolute', 'important');
-                                    ps.setProperty('bottom', effectiveBottom + 'px', 'important');
-                                    ps.setProperty('top', 'auto', 'important');
-                                    ps.setProperty('left', '50%', 'important');
-                                    ps.setProperty('right', 'auto', 'important');
-                                    ps.setProperty('transform', 'translateX(-50%) scale(' + scale.toFixed(2) + ')', 'important');
-                                    ps.setProperty('transform-origin', 'bottom center', 'important');
-                                } else {
-                                    ps.removeProperty('bottom');
-                                    ps.removeProperty('top');
-                                    ps.removeProperty('left');
-                                    ps.removeProperty('right');
-                                    ps.removeProperty('transform');
-                                    ps.removeProperty('transform-origin');
-                                }
+                            if (cfg.dmBlockColor) {
+                                cssLines.push(
+                                    '.bili-danmaku-x-dm, .bili-dm, .b-danmaku, .bpx-player-dm-item, .bpx-player-row-dm-wrap *, .bpx-player-bas-dm-wrap * {',
+                                    '  color: #FFFFFF !important;',
+                                    '  --color: #FFFFFF !important;',
+                                    '}'
+                                );
                             }
-                            var textNodes = document.querySelectorAll(
-                                '.bpx-player-subtitle-panel-text, .bpx-player-subtitle-panel-major-group > span, .bpx-player-subtitle-panel-minor-group > span'
-                            );
-                            for (var t = 0; t < textNodes.length; t++) {
-                                var ts = textNodes[t].style;
-                                ts.setProperty('background', bgRgba, 'important');
-                                ts.setProperty('background-color', bgRgba, 'important');
-                                ts.setProperty('text-shadow', outlineShadow, 'important');
-                                ts.setProperty('-webkit-text-stroke', textStroke, 'important');
-                                ts.setProperty('border-radius', radiusPx, 'important');
-                                ts.setProperty('padding', padVal, 'important');
+                            if (cfg.dmBlockScroll) {
+                                cssLines.push(
+                                    '.bili-danmaku-x-roll, .bili-dm-roll, [class*="danmaku-x-roll"], [class*="dm-roll"] {',
+                                    '  display: none !important;',
+                                    '}'
+                                );
                             }
+                            if (cfg.dmBlockTop) {
+                                cssLines.push(
+                                    '.bili-dm-top, [class*="dm-top"] { display: none !important; }'
+                                );
+                            }
+                            if (cfg.dmBlockBottom) {
+                                cssLines.push(
+                                    '.bili-dm-bottom, [class*="dm-bottom"] { display: none !important; }'
+                                );
+                            }
+
+                            var cssText = cssLines.join('\n');
+                            var roots = [];
+                            collectAllRoots(document, roots);
+
+                            for (var r = 0; r < roots.length; r++) {
+                                var root = roots[r];
+                                try {
+                                    var styleId = 'bilispeed-subtitle-custom-style';
+                                    var style = root.getElementById
+                                        ? root.getElementById(styleId)
+                                        : root.querySelector('#' + styleId);
+                                    if (!style) {
+                                        style = document.createElement('style');
+                                        style.id = styleId;
+                                        var mount = (root === document) ? (document.head || document.documentElement) : root;
+                                        if (mount) mount.appendChild(style);
+                                    }
+                                    if (style.textContent !== cssText) {
+                                        style.textContent = cssText;
+                                    }
+
+                                    // Direct DOM sync for subtitle position (handles bili-subtitle-x with or without -position wrapper)
+                                    var posNodes = root.querySelectorAll(
+                                        '.bili-subtitle-x-subtitle-panel-position, .bpx-player-subtitle-panel-position, [class*="subtitle-panel-position"]'
+                                    );
+                                    if (!posNodes || posNodes.length === 0) {
+                                        posNodes = root.querySelectorAll(
+                                            '.bili-subtitle-x-subtitle-panel-major-group, .bpx-player-subtitle-panel-major-group, [class*="subtitle-panel-major-group"]'
+                                        );
+                                    }
+                                    for (var p = 0; p < posNodes.length; p++) {
+                                        var ps = posNodes[p].style;
+                                        if (window.__biliSpeedNativeFsActive) {
+                                            ps.setProperty('position', 'absolute', 'important');
+                                            ps.setProperty('bottom', effectiveBottom + 'px', 'important');
+                                            ps.setProperty('top', 'auto', 'important');
+                                            ps.setProperty('left', '50%', 'important');
+                                            ps.setProperty('right', 'auto', 'important');
+                                            ps.setProperty('transform', 'translateX(-50%)', 'important');
+                                            ps.setProperty('background', 'transparent', 'important');
+                                            ps.setProperty('background-color', 'transparent', 'important');
+                                        } else {
+                                            ps.removeProperty('position');
+                                            ps.removeProperty('bottom');
+                                            ps.removeProperty('top');
+                                            ps.removeProperty('left');
+                                            ps.removeProperty('right');
+                                            ps.removeProperty('transform');
+                                        }
+                                    }
+
+                                    // Direct DOM sync for subtitle text background, outline & font size
+                                    var textNodes = root.querySelectorAll(
+                                        '.bili-subtitle-x-subtitle-panel-text, .bpx-player-subtitle-panel-text, [class*="subtitle-panel-text"], ' +
+                                        '.bili-subtitle-x-subtitle-panel-major-group > span, .bili-subtitle-x-subtitle-panel-minor-group > span, ' +
+                                        '.bpx-player-subtitle-panel-major-group > span, .bpx-player-subtitle-panel-minor-group > span'
+                                    );
+                                    for (var t = 0; t < textNodes.length; t++) {
+                                        var ts = textNodes[t].style;
+                                        ts.setProperty('background', bgRgba, 'important');
+                                        ts.setProperty('background-color', bgRgba, 'important');
+                                        ts.setProperty('text-shadow', outlineShadow, 'important');
+                                        ts.setProperty('-webkit-text-stroke', textStroke, 'important');
+                                        ts.setProperty('border-radius', radiusPx, 'important');
+                                        ts.setProperty('padding', padVal, 'important');
+                                        if (window.__biliSpeedNativeFsActive) {
+                                            ts.setProperty('font-size', subFontVw, 'important');
+                                            ts.setProperty('line-height', '1.32', 'important');
+                                        } else {
+                                            ts.removeProperty('font-size');
+                                            ts.removeProperty('line-height');
+                                        }
+                                    }
+
+                                    // Direct DOM sync for Danmaku font-size scaling & top/bottom center filtering (preserves scroll animation!)
+                                    var dmItems = root.querySelectorAll(
+                                        '.bili-danmaku-x-dm, .bili-dm, .b-danmaku, .bpx-player-dm-item'
+                                    );
+                                    for (var d = 0; d < dmItems.length; d++) {
+                                        var item = dmItems[d];
+                                        if (Math.abs(dmScale - 1.0) > 0.02 || item.dataset.bsBaseFs) {
+                                            var baseFs = Number(item.dataset.bsBaseFs);
+                                            if (!baseFs || isNaN(baseFs)) {
+                                                var cs = window.getComputedStyle(item);
+                                                baseFs = parseFloat(cs.fontSize) || 25;
+                                                item.dataset.bsBaseFs = String(baseFs);
+                                            }
+                                            if (Math.abs(dmScale - 1.0) > 0.02) {
+                                                item.style.setProperty('font-size', (baseFs * dmScale).toFixed(1) + 'px', 'important');
+                                            } else {
+                                                item.style.removeProperty('font-size');
+                                            }
+                                        }
+                                        // Distinguish top vs bottom fixed danmaku in bili-danmaku-x-center
+                                        if (item.classList.contains('bili-danmaku-x-center') || item.classList.contains('bili-dm-center')) {
+                                            var parentH = (item.parentElement && item.parentElement.clientHeight) || window.innerHeight || 360;
+                                            var topVal = parseFloat(item.style.top) || item.offsetTop || 0;
+                                            var isTopHalf = topVal < (parentH * 0.5);
+                                            var hideCenter = (isTopHalf && cfg.dmBlockTop) || (!isTopHalf && cfg.dmBlockBottom);
+                                            if (hideCenter) {
+                                                item.style.setProperty('display', 'none', 'important');
+                                            } else if (item.style.display === 'none') {
+                                                item.style.removeProperty('display');
+                                            }
+                                        }
+                                    }
+                                } catch (_) {}
+                            }
+
+                            syncNativeDanmakuBlockButtons(cfg);
                         } catch (_) {}
                     }
 
@@ -560,14 +770,6 @@ object SpeedScriptInjector {
                                 '  display: none !important;',
                                 '  pointer-events: none !important;',
                                 '}',
-                                '/* Keep danmaku canvas/layer visible without breaking Bilibili flex/canvas display modes */',
-                                'html.bilispeed-custom-fs:not(.bilispeed-hide-danmaku) .bpx-player-dm-wrap,',
-                                'html.bilispeed-custom-fs:not(.bilispeed-hide-danmaku) .bpx-player-row-dm-wrap,',
-                                'html.bilispeed-custom-fs:not(.bilispeed-hide-danmaku) .bpx-player-dm-canvas {',
-                                '  opacity: 1 !important;',
-                                '  visibility: visible !important;',
-                                '  pointer-events: none !important;',
-                                '}',
                                 'html.bilispeed-holding .bpx-player-control-wrap,',
                                 'html.bilispeed-holding .bpx-player-control-bottom,',
                                 'html.bilispeed-holding .bpx-player-top-wrap,',
@@ -583,16 +785,25 @@ object SpeedScriptInjector {
                                 '  pointer-events: none !important;',
                                 '  transition: none !important;',
                                 '}',
-                                '/* Custom danmaku & subtitle visibility toggles */',
+                                '/* Custom danmaku & subtitle visibility toggles (covers all bpx-player + bili-danmaku-x + bili-subtitle-x layers) */',
+                                'html.bilispeed-hide-danmaku .bpx-player-render-dm-wrap,',
                                 'html.bilispeed-hide-danmaku .bpx-player-dm-wrap,',
                                 'html.bilispeed-hide-danmaku .bpx-player-row-dm-wrap,',
+                                'html.bilispeed-hide-danmaku .bpx-player-bas-dm-wrap,',
+                                'html.bilispeed-hide-danmaku .bpx-player-adv-dm-wrap,',
+                                'html.bilispeed-hide-danmaku .bpx-player-cmd-dm-wrap,',
+                                'html.bilispeed-hide-danmaku .bpx-player-dm-mask-wrap,',
                                 'html.bilispeed-hide-danmaku .bpx-player-dm-canvas,',
+                                'html.bilispeed-hide-danmaku .bili-danmaku-x-dm,',
+                                'html.bilispeed-hide-danmaku .bili-dm,',
                                 'html.bilispeed-hide-danmaku .b-danmaku,',
+                                'html.bilispeed-hide-danmaku .bpx-player-dm-item,',
                                 'html.bilispeed-hide-danmaku .mplayer-danmaku {',
                                 '  opacity: 0 !important;',
                                 '  visibility: hidden !important;',
                                 '}',
                                 'html.bilispeed-hide-subtitle .bpx-player-subtitle-wrap,',
+                                'html.bilispeed-hide-subtitle .bili-subtitle-x-subtitle-panel,',
                                 'html.bilispeed-hide-subtitle .bpx-player-subtitle-panel {',
                                 '  opacity: 0 !important;',
                                 '  visibility: hidden !important;',
@@ -988,15 +1199,14 @@ object SpeedScriptInjector {
         lockSpeed: Boolean,
         preservePitch: Boolean,
         blockAppPrompts: Boolean,
-        subtitleBottomPx: Int,
-        subtitleBgAlpha: Float,
-        subtitleFontScale: Float,
-        videoFillCover: Boolean
+        display: PlayerDisplayConfig = PlayerDisplayConfig()
     ): String {
         val speedStr = String.format(Locale.US, "%.2f", speed)
         val boostStr = String.format(Locale.US, "%.2f", boostSpeed)
-        val bgAlphaStr = String.format(Locale.US, "%.2f", subtitleBgAlpha)
-        val fontScaleStr = String.format(Locale.US, "%.2f", subtitleFontScale)
+        val bgAlphaStr = String.format(Locale.US, "%.2f", display.subtitleBgAlpha)
+        val fontScaleStr = String.format(Locale.US, "%.2f", display.subtitleFontScale)
+        val dmOpacityStr = String.format(Locale.US, "%.2f", display.danmakuOpacity)
+        val dmFontScaleStr = String.format(Locale.US, "%.2f", display.danmakuFontScale)
         return """
             (function() {
                 if (window.__biliSpeedCfg && window.__biliSpeedApply) {
@@ -1006,13 +1216,20 @@ object SpeedScriptInjector {
                     window.__biliSpeedCfg.lock = $lockSpeed;
                     window.__biliSpeedCfg.preservePitch = $preservePitch;
                     window.__biliSpeedCfg.blockAppPrompts = $blockAppPrompts;
-                    window.__biliSpeedCfg.subBottomPx = $subtitleBottomPx;
+                    window.__biliSpeedCfg.subBottomPx = ${display.subtitleBottomPx};
                     window.__biliSpeedCfg.subBgAlpha = $bgAlphaStr;
                     window.__biliSpeedCfg.subFontScale = $fontScaleStr;
-                    window.__biliSpeedCfg.videoFillCover = $videoFillCover;
+                    window.__biliSpeedCfg.videoFillCover = ${display.videoFillCover};
+                    window.__biliSpeedCfg.dmOpacity = $dmOpacityStr;
+                    window.__biliSpeedCfg.dmAreaPercent = ${display.danmakuAreaPercent};
+                    window.__biliSpeedCfg.dmFontScale = $dmFontScaleStr;
+                    window.__biliSpeedCfg.dmBlockTop = ${display.danmakuBlockTop};
+                    window.__biliSpeedCfg.dmBlockBottom = ${display.danmakuBlockBottom};
+                    window.__biliSpeedCfg.dmBlockScroll = ${display.danmakuBlockScroll};
+                    window.__biliSpeedCfg.dmBlockColor = ${display.danmakuBlockColor};
                     window.__biliSpeedApply(true);
                 } else {
-                    ${buildInitAndApplyScript(speed, boostSpeed, longPressBoostEnabled, lockSpeed, preservePitch, blockAppPrompts, subtitleBottomPx, subtitleBgAlpha, subtitleFontScale, videoFillCover)}
+                    ${buildInitAndApplyScript(speed, boostSpeed, longPressBoostEnabled, lockSpeed, preservePitch, blockAppPrompts, display)}
                 }
             })();
         """.trimIndent()
