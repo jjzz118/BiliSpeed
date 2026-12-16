@@ -162,6 +162,9 @@ class MainActivity : ComponentActivity() {
                         webView.evaluateJavascript(SpeedScriptInjector.buildSetBoostOverrideScript(active), null)
                     },
                     onToggleDanmaku = { visible ->
+                        uiState = uiState.copy(
+                            mediaState = uiState.mediaState.copy(danmakuVisible = visible)
+                        )
                         webView.evaluateJavascript(SpeedScriptInjector.buildSetDanmakuVisibleScript(visible), null)
                     },
                     onSelectQuality = { index ->

@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -118,7 +119,6 @@ fun CustomFullscreenPlayerOverlay(
     setVolume: (Float) -> Unit,
     onExitFullscreen: () -> Unit,
     onTogglePlay: () -> Unit,
-    onSeekDelta: (Float) -> Unit,
     onSeekTo: (Double) -> Unit,
     onSelectSpeed: (Float) -> Unit,
     onSelectBoostSpeed: (Float) -> Unit,
@@ -439,38 +439,52 @@ fun CustomFullscreenPlayerOverlay(
             }
         }
 
-        // 4. Screen-lock unlock button (left center)
+        // 4. Left-Center Lock / Unlock button (consistent muscle memory in one clean spot)
         AnimatedVisibility(
-            visible = isLocked && lockButtonVisible,
+            visible = (isLocked && lockButtonVisible) || barsVisible,
             enter = fadeIn(tween(180)) + scaleIn(initialScale = 0.9f),
-            exit = fadeOut(tween(180)),
+            exit = fadeOut(tween(160)),
             modifier = Modifier
                 .align(Alignment.CenterStart)
-                .padding(start = 24.dp)
+                .displayCutoutPadding()
+                .padding(start = 18.dp)
         ) {
             Surface(
                 shape = CircleShape,
-                color = Color(0xB311141C),
-                border = BorderStroke(1.dp, BiliPink.copy(alpha = 0.65f)),
+                color = if (isLocked) Color(0xCC11141C) else Color(0x66000000),
+                border = BorderStroke(
+                    1.dp,
+                    if (isLocked) BiliPink.copy(alpha = 0.72f) else Color(0x30FFFFFF)
+                ),
                 modifier = Modifier
-                    .size(46.dp)
+                    .size(42.dp)
                     .clip(CircleShape)
                     .clickable {
-                        isLocked = false
-                        lockButtonVisible = false
-                        controlsVisible = true
-                        interactionTick++
+                        if (isLocked) {
+                            isLocked = false
+                            lockButtonVisible = false
+                            controlsVisible = true
+                            interactionTick++
+                        } else {
+                            isLocked = true
+                            controlsVisible = false
+                            lockButtonVisible = true
+                        }
                     }
             ) {
                 Box(contentAlignment = Alignment.Center) {
-                    LockIcon(color = BiliPink, locked = true, size = 20.dp)
+                    LockIcon(
+                        color = if (isLocked) BiliPink else Color.White,
+                        locked = isLocked,
+                        size = 18.dp
+                    )
                 }
             }
         }
 
-        // 5. Custom Top Control Bar
+        // 5. Custom Top Control Bar (spacious title + clean utility pills, cutout-safe)
         AnimatedVisibility(
-            visible = controlsVisible && !isLocked && activeModal == FullscreenModal.NONE,
+            visible = barsVisible,
             enter = slideInVertically(tween(200, easing = FastOutSlowInEasing)) { -it } + fadeIn(tween(180)),
             exit = slideOutVertically(tween(180, easing = FastOutSlowInEasing)) { -it } + fadeOut(tween(150)),
             modifier = Modifier.align(Alignment.TopCenter)
@@ -479,9 +493,10 @@ fun CustomFullscreenPlayerOverlay(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(
-                        Brush.verticalGradient(listOf(Color(0xB8000000), Color.Transparent))
+                        Brush.verticalGradient(listOf(Color(0xC4000000), Color.Transparent))
                     )
-                    .padding(horizontal = 18.dp, vertical = 12.dp),
+                    .displayCutoutPadding()
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
@@ -501,39 +516,12 @@ fun CustomFullscreenPlayerOverlay(
                 Text(
                     text = title.ifBlank { "正在播放" },
                     color = Color.White,
-                    fontSize = 14.sp,
+                    fontSize = 15.sp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
-
-                // Episode picker pill (for multi-P / collection / bangumi videos)
-                if (mediaState.episodes.size > 1) {
-                    PlayerTopPill(
-                        text = "选集",
-                        accent = false,
-                        onClick = {
-                            interactionTick++
-                            activeModal = FullscreenModal.EPISODE
-                        }
-                    )
-                }
-
-                // Quality switcher pill (when Bilibili exposes quality options)
-                if (mediaState.qualities.isNotEmpty()) {
-                    val label = mediaState.currentQualityLabel.ifBlank {
-                        mediaState.qualities.firstOrNull { it.active }?.label ?: "画质"
-                    }
-                    PlayerTopPill(
-                        text = label,
-                        accent = false,
-                        onClick = {
-                            interactionTick++
-                            activeModal = FullscreenModal.QUALITY
-                        }
-                    )
-                }
 
                 // CC / AI Subtitle toggle & personalized style drawer pill
                 val subText = when {
@@ -551,16 +539,6 @@ fun CustomFullscreenPlayerOverlay(
                     }
                 )
 
-                // Danmaku toggle pill
-                PlayerTopPill(
-                    text = if (mediaState.danmakuVisible) "弹幕 开" else "弹幕 关",
-                    accent = mediaState.danmakuVisible,
-                    onClick = {
-                        interactionTick++
-                        onToggleDanmaku(!mediaState.danmakuVisible)
-                    }
-                )
-
                 // Video aspect fill toggle (contain vs cover)
                 PlayerTopPill(
                     text = if (videoFillCover) "铺满" else "适应",
@@ -571,30 +549,12 @@ fun CustomFullscreenPlayerOverlay(
                         onToggleVideoFillCover()
                     }
                 )
-
-                // Screen lock button
-                Surface(
-                    shape = CircleShape,
-                    color = Color(0x38FFFFFF),
-                    modifier = Modifier
-                        .size(34.dp)
-                        .clip(CircleShape)
-                        .clickable {
-                            isLocked = true
-                            controlsVisible = false
-                            lockButtonVisible = true
-                        }
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        LockIcon(color = Color.White, locked = false, size = 16.dp)
-                    }
-                }
             }
         }
 
-        // 6. Custom Bottom Control Bar (Real-time Seekbar + Play/Pause + Speed & Long-Press Speed)
+        // 6. Custom Bottom Control Bar (Seekbar + balanced Left-Thumb & Right-Thumb controls)
         AnimatedVisibility(
-            visible = controlsVisible && !isLocked && activeModal == FullscreenModal.NONE,
+            visible = barsVisible,
             enter = slideInVertically(tween(200, easing = FastOutSlowInEasing)) { it } + fadeIn(tween(180)),
             exit = slideOutVertically(tween(180, easing = FastOutSlowInEasing)) { it } + fadeOut(tween(150)),
             modifier = Modifier.align(Alignment.BottomCenter)
@@ -603,10 +563,11 @@ fun CustomFullscreenPlayerOverlay(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(
-                        Brush.verticalGradient(listOf(Color.Transparent, Color(0xCC000000)))
+                        Brush.verticalGradient(listOf(Color.Transparent, Color(0xD4000000)))
                     )
+                    .displayCutoutPadding()
                     .padding(horizontal = 20.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 // Seekbar row
                 val duration = mediaState.duration.coerceAtLeast(1.0)
@@ -643,7 +604,7 @@ fun CustomFullscreenPlayerOverlay(
                         ),
                         modifier = Modifier
                             .weight(1f)
-                            .height(28.dp)
+                            .height(26.dp)
                     )
                     Text(
                         text = formatTime(mediaState.duration),
@@ -652,7 +613,7 @@ fun CustomFullscreenPlayerOverlay(
                     )
                 }
 
-                // Bottom action row
+                // Bottom action row: Left (Play / Next / Danmaku) — Right (Episodes / Quality / Speed)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -666,7 +627,7 @@ fun CustomFullscreenPlayerOverlay(
                             shape = CircleShape,
                             color = BiliPink,
                             modifier = Modifier
-                                .size(38.dp)
+                                .size(36.dp)
                                 .clip(CircleShape)
                                 .clickable {
                                     interactionTick++
@@ -675,9 +636,9 @@ fun CustomFullscreenPlayerOverlay(
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 if (mediaState.isPlaying) {
-                                    PauseIcon(color = Color.White, size = 18.dp)
+                                    PauseIcon(color = Color.White, size = 17.dp)
                                 } else {
-                                    PlayIcon(color = Color.White, size = 18.dp)
+                                    PlayIcon(color = Color.White, size = 17.dp)
                                 }
                             }
                         }
@@ -689,37 +650,52 @@ fun CustomFullscreenPlayerOverlay(
                             }
                         }
 
-                        PlayerTopPill(text = "-10s", accent = false) {
-                            interactionTick++
-                            onSeekDelta(-10f)
-                        }
-                        PlayerTopPill(text = "+10s", accent = false) {
-                            interactionTick++
-                            onSeekDelta(10f)
-                        }
+                        // Danmaku toggle right next to playback controls (Bilibili native placement)
+                        PlayerTopPill(
+                            text = if (mediaState.danmakuVisible) "弹幕 开" else "弹幕 关",
+                            accent = mediaState.danmakuVisible,
+                            onClick = {
+                                interactionTick++
+                                onToggleDanmaku(!mediaState.danmakuVisible)
+                            }
+                        )
                     }
 
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        // Long-press boost quick indicator
-                        PlayerTopPill(
-                            text = if (longPressBoostEnabled) "长按 ${formatSpeed(boostSpeed)}" else "长按关",
-                            accent = false,
-                            cyanAccent = longPressBoostEnabled,
-                            onClick = {
-                                interactionTick++
-                                activeModal = FullscreenModal.SPEED
-                            }
-                        )
+                        if (mediaState.episodes.size > 1) {
+                            PlayerTopPill(
+                                text = "选集",
+                                accent = false,
+                                onClick = {
+                                    interactionTick++
+                                    activeModal = FullscreenModal.EPISODE
+                                }
+                            )
+                        }
 
-                        // Speed selector pill
+                        if (mediaState.qualities.isNotEmpty()) {
+                            val label = mediaState.currentQualityLabel.ifBlank {
+                                mediaState.qualities.firstOrNull { it.active }?.label ?: "画质"
+                            }
+                            PlayerTopPill(
+                                text = label,
+                                accent = false,
+                                onClick = {
+                                    interactionTick++
+                                    activeModal = FullscreenModal.QUALITY
+                                }
+                            )
+                        }
+
+                        // Speed & Long-press boost modal trigger
                         Surface(
                             shape = RoundedCornerShape(999.dp),
                             color = BiliPink,
                             modifier = Modifier
-                                .height(34.dp)
+                                .height(32.dp)
                                 .clip(RoundedCornerShape(999.dp))
                                 .clickable {
                                     interactionTick++
@@ -727,13 +703,13 @@ fun CustomFullscreenPlayerOverlay(
                                 }
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 13.dp),
+                                modifier = Modifier.padding(horizontal = 12.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                BoltIcon(color = Color.White, size = 13.dp)
+                                BoltIcon(color = Color.White, size = 12.dp)
                                 Text(
-                                    text = "倍速 ${formatSpeed(targetSpeed)}",
+                                    text = formatSpeed(targetSpeed),
                                     color = Color.White,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold
@@ -977,7 +953,7 @@ private fun SubtitlePickerModal(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.14f))
+            .background(Color.Black.copy(alpha = 0.08f))
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -986,11 +962,12 @@ private fun SubtitlePickerModal(
         contentAlignment = Alignment.CenterEnd
     ) {
         Surface(
-            color = Color(0xE6151822),
+            color = Color(0xE0151822),
             border = BorderStroke(1.dp, Color(0x28FFFFFF)),
             modifier = Modifier
                 .fillMaxHeight()
-                .width(276.dp)
+                .width(264.dp)
+                .displayCutoutPadding()
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -1239,6 +1216,7 @@ private fun EpisodePickerModal(
             modifier = Modifier
                 .fillMaxHeight()
                 .width(268.dp)
+                .displayCutoutPadding()
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -1320,6 +1298,7 @@ private fun QualityPickerModal(
             modifier = Modifier
                 .fillMaxHeight()
                 .width(220.dp)
+                .displayCutoutPadding()
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,

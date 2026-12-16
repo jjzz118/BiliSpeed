@@ -421,7 +421,6 @@ fun BiliSpeedScreen(
                     setVolume = setVolume,
                     onExitFullscreen = onExitFullscreen,
                     onTogglePlay = onTogglePlay,
-                    onSeekDelta = onSeekDelta,
                     onSeekTo = onSeekTo,
                     onSelectSpeed = onSelectSpeed,
                     onSelectBoostSpeed = onBoostSpeedChange,

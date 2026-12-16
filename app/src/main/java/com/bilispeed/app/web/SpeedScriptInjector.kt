@@ -103,20 +103,45 @@ object SpeedScriptInjector {
                         return { primary: primary, count: list.length };
                     }
 
+                    function findAllDanmakuCheckboxes() {
+                        var nodes = [];
+                        try {
+                            var found = document.querySelectorAll(
+                                '.bpx-player-dm-switch input[type="checkbox"], ' +
+                                '.bui-danmaku-switch-input, ' +
+                                '.bpx-player-dm-root input[type="checkbox"], ' +
+                                '.bpx-player-ctrl-dm input[type="checkbox"], ' +
+                                '[class*="danmaku-switch"] input[type="checkbox"]'
+                            );
+                            for (var i = 0; i < found.length; i++) {
+                                nodes.push(found[i]);
+                            }
+                        } catch (_) {}
+                        return nodes;
+                    }
+
                     function findDanmakuCheckbox() {
-                        return document.querySelector(
-                            '.bpx-player-dm-switch input[type="checkbox"], ' +
-                            '.bui-danmaku-switch-input, ' +
-                            '.bpx-player-dm-root input[type="checkbox"]'
-                        );
+                        var list = findAllDanmakuCheckboxes();
+                        return list.length > 0 ? list[0] : null;
                     }
 
                     function readDanmakuEnabled() {
                         try {
+                            if (window.__biliSpeedDanmakuLockUntil && Date.now() < window.__biliSpeedDanmakuLockUntil) {
+                                return !!window.__biliSpeedDanmakuTarget;
+                            }
                             var hiddenByUs = !!(document.documentElement && document.documentElement.classList.contains('bilispeed-hide-danmaku'));
                             if (hiddenByUs) return false;
-                            var cb = findDanmakuCheckbox();
-                            if (cb) return !!cb.checked;
+                            var list = findAllDanmakuCheckboxes();
+                            if (list.length > 0) {
+                                for (var i = 0; i < list.length; i++) {
+                                    if (list[i].checked) return true;
+                                }
+                                return false;
+                            }
+                            if (typeof window.__biliSpeedDanmakuTarget === 'boolean') {
+                                return window.__biliSpeedDanmakuTarget;
+                            }
                             return true;
                         } catch (_) {
                             return true;
@@ -350,45 +375,133 @@ object SpeedScriptInjector {
                                 ? Math.max(0.75, Math.min(1.5, cfg.subFontScale))
                                 : 1.0;
                             var outlineShadow = alpha < 0.35
-                                ? '0 1px 3px rgba(0,0,0,0.95), 0 0 6px rgba(0,0,0,0.85), 1px 0 1px rgba(0,0,0,0.9), -1px 0 1px rgba(0,0,0,0.9), 0 -1px 1px rgba(0,0,0,0.9)'
+                                ? '0 1px 3px rgba(0,0,0,0.96), 0 0 6px rgba(0,0,0,0.88), 1px 0 1px rgba(0,0,0,0.92), -1px 0 1px rgba(0,0,0,0.92), 0 -1px 1px rgba(0,0,0,0.92)'
                                 : '0 1px 2px rgba(0,0,0,0.75)';
+                            var textStroke = alpha < 0.35 ? '0.4px rgba(0,0,0,0.85)' : '0px transparent';
+                            var bgRgba = 'rgba(0, 0, 0, ' + alpha.toFixed(2) + ')';
+                            var radiusPx = alpha > 0.02 ? '6px' : '0px';
+                            var padVal = alpha > 0.02 ? '2px 8px' : '1px 4px';
                             var fitMode = cfg.videoFillCover ? 'cover' : 'contain';
 
                             style.textContent = [
-                                '/* Custom fullscreen subtitle positioning, smooth control-bar avoidance, transparent background & scaling */',
+                                '/* Fullscreen subtitle wrapper: full viewport reference frame so bottom offset works accurately */',
                                 'html.bilispeed-custom-fs .bpx-player-subtitle-wrap,',
                                 ':fullscreen .bpx-player-subtitle-wrap,',
-                                ':-webkit-full-screen .bpx-player-subtitle-wrap {',
+                                ':-webkit-full-screen .bpx-player-subtitle-wrap,',
+                                'html.bilispeed-custom-fs .bpx-player-subtitle-panel,',
+                                ':fullscreen .bpx-player-subtitle-panel,',
+                                ':-webkit-full-screen .bpx-player-subtitle-panel {',
+                                '  position: absolute !important;',
+                                '  top: 0 !important;',
+                                '  bottom: 0 !important;',
+                                '  left: 0 !important;',
+                                '  right: 0 !important;',
+                                '  width: 100% !important;',
+                                '  height: 100% !important;',
+                                '  margin: 0 !important;',
+                                '  padding: 0 !important;',
+                                '  overflow: visible !important;',
                                 '  pointer-events: none !important;',
-                                '  z-index: 20 !important;',
+                                '  z-index: 25 !important;',
                                 '}',
-                                'html.bilispeed-custom-fs .bpx-player-subtitle-panel-major-group,',
-                                ':fullscreen .bpx-player-subtitle-panel-major-group,',
-                                ':-webkit-full-screen .bpx-player-subtitle-panel-major-group {',
+                                '/* Real Bilibili positioning container (.bpx-player-subtitle-panel-position) */',
+                                'html.bilispeed-custom-fs .bpx-player-subtitle-panel-position,',
+                                'html.bilispeed-custom-fs .bpx-player-subtitle-panel-position[data-position],',
+                                ':fullscreen .bpx-player-subtitle-panel-position,',
+                                ':fullscreen .bpx-player-subtitle-panel-position[data-position],',
+                                ':-webkit-full-screen .bpx-player-subtitle-panel-position,',
+                                ':-webkit-full-screen .bpx-player-subtitle-panel-position[data-position] {',
+                                '  position: absolute !important;',
                                 '  bottom: ' + effectiveBottom + 'px !important;',
                                 '  top: auto !important;',
                                 '  left: 50% !important;',
+                                '  right: auto !important;',
+                                '  margin: 0 !important;',
+                                '  padding: 0 !important;',
+                                '  width: auto !important;',
+                                '  max-width: 92% !important;',
                                 '  transform: translateX(-50%) scale(' + scale.toFixed(2) + ') !important;',
                                 '  transform-origin: bottom center !important;',
-                                '  transition: bottom 0.22s cubic-bezier(0.2, 0.85, 0.25, 1), transform 0.2s ease !important;',
+                                '  transition: bottom 0.22s cubic-bezier(0.2, 0.85, 0.25, 1), transform 0.16s ease !important;',
                                 '}',
+                                '/* Clear outer wrapper backgrounds so alpha never double-stacks */',
+                                '.bpx-player-subtitle-panel-position,',
+                                '.bpx-player-subtitle-panel-major-group,',
+                                '.bpx-player-subtitle-panel-minor-group,',
+                                '.bpx-player-subtitle-panel-item {',
+                                '  background: transparent !important;',
+                                '  background-color: transparent !important;',
+                                '  box-shadow: none !important;',
+                                '}',
+                                '/* Apply personalized background alpha & crisp cinema outline directly to subtitle text */',
                                 '.bpx-player-subtitle-panel-text,',
-                                '.bpx-player-subtitle-panel-text span {',
-                                '  background: rgba(0, 0, 0, ' + alpha.toFixed(2) + ') !important;',
-                                '  background-color: rgba(0, 0, 0, ' + alpha.toFixed(2) + ') !important;',
+                                '.bpx-player-subtitle-panel-major-group > span,',
+                                '.bpx-player-subtitle-panel-minor-group > span {',
+                                '  background: ' + bgRgba + ' !important;',
+                                '  background-color: ' + bgRgba + ' !important;',
                                 '  text-shadow: ' + outlineShadow + ' !important;',
-                                '  border-radius: ' + (alpha > 0.02 ? '6px' : '0px') + ' !important;',
-                                '  padding: ' + (alpha > 0.02 ? '2px 8px' : '1px 4px') + ' !important;',
+                                '  -webkit-text-stroke: ' + textStroke + ' !important;',
+                                '  border-radius: ' + radiusPx + ' !important;',
+                                '  padding: ' + padVal + ' !important;',
+                                '  box-shadow: none !important;',
+                                '}',
+                                '.bpx-player-subtitle-panel-text *,',
+                                '.bpx-player-subtitle-panel-major-group > span *,',
+                                '.bpx-player-subtitle-panel-minor-group > span * {',
+                                '  background: transparent !important;',
+                                '  background-color: transparent !important;',
+                                '  text-shadow: inherit !important;',
+                                '}',
+                                'video::cue {',
+                                '  background-color: ' + bgRgba + ' !important;',
+                                '  text-shadow: ' + outlineShadow + ' !important;',
                                 '}',
                                 '/* Fullscreen video aspect fill (contain vs cover) */',
                                 'html.bilispeed-custom-fs video,',
+                                'html.bilispeed-custom-fs bwp-video,',
                                 ':fullscreen video,',
-                                ':-webkit-full-screen video {',
+                                ':fullscreen bwp-video,',
+                                ':-webkit-full-screen video,',
+                                ':-webkit-full-screen bwp-video {',
                                 '  object-fit: ' + fitMode + ' !important;',
                                 '  width: 100% !important;',
                                 '  height: 100% !important;',
                                 '}'
                             ].join('\n');
+
+                            // Also directly sync live DOM nodes to override any inline !important styles Bilibili writes per cue
+                            var posNodes = document.querySelectorAll('.bpx-player-subtitle-panel-position');
+                            for (var p = 0; p < posNodes.length; p++) {
+                                var ps = posNodes[p].style;
+                                if (window.__biliSpeedNativeFsActive) {
+                                    ps.setProperty('position', 'absolute', 'important');
+                                    ps.setProperty('bottom', effectiveBottom + 'px', 'important');
+                                    ps.setProperty('top', 'auto', 'important');
+                                    ps.setProperty('left', '50%', 'important');
+                                    ps.setProperty('right', 'auto', 'important');
+                                    ps.setProperty('transform', 'translateX(-50%) scale(' + scale.toFixed(2) + ')', 'important');
+                                    ps.setProperty('transform-origin', 'bottom center', 'important');
+                                } else {
+                                    ps.removeProperty('bottom');
+                                    ps.removeProperty('top');
+                                    ps.removeProperty('left');
+                                    ps.removeProperty('right');
+                                    ps.removeProperty('transform');
+                                    ps.removeProperty('transform-origin');
+                                }
+                            }
+                            var textNodes = document.querySelectorAll(
+                                '.bpx-player-subtitle-panel-text, .bpx-player-subtitle-panel-major-group > span, .bpx-player-subtitle-panel-minor-group > span'
+                            );
+                            for (var t = 0; t < textNodes.length; t++) {
+                                var ts = textNodes[t].style;
+                                ts.setProperty('background', bgRgba, 'important');
+                                ts.setProperty('background-color', bgRgba, 'important');
+                                ts.setProperty('text-shadow', outlineShadow, 'important');
+                                ts.setProperty('-webkit-text-stroke', textStroke, 'important');
+                                ts.setProperty('border-radius', radiusPx, 'important');
+                                ts.setProperty('padding', padVal, 'important');
+                            }
                         } catch (_) {}
                     }
 
@@ -405,45 +518,52 @@ object SpeedScriptInjector {
                                 '  -webkit-touch-callout: none !important;',
                                 '  -webkit-tap-highlight-color: transparent !important;',
                                 '}',
-                                '/* Truly remove Bilibili built-in fullscreen controls from layout (display: none) while keeping video, danmaku & subtitles intact */',
+                                '/* Hide Bilibili built-in fullscreen controls cleanly (zero visual/layout footprint while keeping internal switch/menu nodes clickable via JS) */',
                                 'html.bilispeed-custom-fs .bpx-player-control-wrap,',
                                 'html.bilispeed-custom-fs .bpx-player-control-bottom,',
+                                'html.bilispeed-custom-fs .bpx-player-sending-area,',
+                                ':fullscreen .bpx-player-control-wrap,',
+                                ':fullscreen .bpx-player-control-bottom,',
+                                ':fullscreen .bpx-player-sending-area,',
+                                ':-webkit-full-screen .bpx-player-control-wrap,',
+                                ':-webkit-full-screen .bpx-player-control-bottom,',
+                                ':-webkit-full-screen .bpx-player-sending-area {',
+                                '  opacity: 0 !important;',
+                                '  visibility: hidden !important;',
+                                '  pointer-events: none !important;',
+                                '  height: 0 !important;',
+                                '  min-height: 0 !important;',
+                                '  max-height: 0 !important;',
+                                '  overflow: hidden !important;',
+                                '}',
                                 'html.bilispeed-custom-fs .bpx-player-top-wrap,',
                                 'html.bilispeed-custom-fs .bpx-player-state-wrap,',
                                 'html.bilispeed-custom-fs .bpx-player-contextmenu,',
                                 'html.bilispeed-custom-fs .bpx-player-toast-wrap,',
                                 'html.bilispeed-custom-fs .bpx-player-dialog-wrap,',
-                                'html.bilispeed-custom-fs .bpx-player-sending-area,',
                                 'html.bilispeed-custom-fs .bpx-player-dm-tip-wrap,',
                                 'html.bilispeed-custom-fs .bpx-player-ending-wrap,',
                                 'html.bilispeed-custom-fs .bpx-player-shadow-progress-area,',
                                 'html.bilispeed-custom-fs .mplayer-control-wrap,',
                                 'html.bilispeed-custom-fs .mplayer-header,',
                                 'html.bilispeed-custom-fs .mplayer-footer,',
-                                ':fullscreen .bpx-player-control-wrap,',
-                                ':fullscreen .bpx-player-control-bottom,',
                                 ':fullscreen .bpx-player-top-wrap,',
                                 ':fullscreen .bpx-player-state-wrap,',
                                 ':fullscreen .bpx-player-contextmenu,',
                                 ':fullscreen .bpx-player-toast-wrap,',
-                                ':fullscreen .bpx-player-sending-area,',
                                 ':fullscreen .bpx-player-shadow-progress-area,',
-                                ':-webkit-full-screen .bpx-player-control-wrap,',
-                                ':-webkit-full-screen .bpx-player-control-bottom,',
                                 ':-webkit-full-screen .bpx-player-top-wrap,',
                                 ':-webkit-full-screen .bpx-player-state-wrap,',
                                 ':-webkit-full-screen .bpx-player-contextmenu,',
                                 ':-webkit-full-screen .bpx-player-toast-wrap,',
-                                ':-webkit-full-screen .bpx-player-sending-area,',
                                 ':-webkit-full-screen .bpx-player-shadow-progress-area {',
                                 '  display: none !important;',
                                 '  pointer-events: none !important;',
                                 '}',
-                                '/* Ensure danmaku canvas/layer stays cleanly rendered in fullscreen when not muted */',
+                                '/* Keep danmaku canvas/layer visible without breaking Bilibili flex/canvas display modes */',
                                 'html.bilispeed-custom-fs:not(.bilispeed-hide-danmaku) .bpx-player-dm-wrap,',
                                 'html.bilispeed-custom-fs:not(.bilispeed-hide-danmaku) .bpx-player-row-dm-wrap,',
                                 'html.bilispeed-custom-fs:not(.bilispeed-hide-danmaku) .bpx-player-dm-canvas {',
-                                '  display: block !important;',
                                 '  opacity: 1 !important;',
                                 '  visibility: visible !important;',
                                 '  pointer-events: none !important;',
@@ -816,6 +936,7 @@ object SpeedScriptInjector {
                     window.__biliSpeedApplySubStyle = applyDynamicSubtitleAndVideoStyle;
                     window.__biliSpeedFindEpisodeNodes = findEpisodeNodes;
                     window.__biliSpeedFindDanmakuCheckbox = findDanmakuCheckbox;
+                    window.__biliSpeedFindAllDanmakuCheckboxes = findAllDanmakuCheckboxes;
 
                     window.__biliSpeedApply = function(force) {
                         var list = [];
@@ -914,8 +1035,17 @@ object SpeedScriptInjector {
                 if (window.__biliSpeedApplySubStyle) window.__biliSpeedApplySubStyle();
                 if (window.__biliSpeedApply) window.__biliSpeedApply(true);
                 setTimeout(function() {
-                    try { window.dispatchEvent(new Event('resize')); } catch (_) {}
-                }, 120);
+                    try {
+                        window.dispatchEvent(new Event('resize'));
+                        if (window.__biliSpeedApplySubStyle) window.__biliSpeedApplySubStyle();
+                    } catch (_) {}
+                }, 150);
+                setTimeout(function() {
+                    try {
+                        window.dispatchEvent(new Event('resize'));
+                        if (window.__biliSpeedApplySubStyle) window.__biliSpeedApplySubStyle();
+                    } catch (_) {}
+                }, 480);
             } catch (_) {}
         })();
     """.trimIndent()
@@ -1012,34 +1142,87 @@ object SpeedScriptInjector {
     """.trimIndent()
 
     /**
-     * Syncs BOTH Bilibili's real danmaku engine switch and our CSS layer so enabling danmaku
-     * actually renders bullets even if Bilibili defaulted its checkbox to off.
+     * Multi-channel danmaku toggle:
+     * 1) Optimistic lock window so 350ms polling never flickers the UI back
+     * 2) CSS visibility layer (bilispeed-hide-danmaku) for instant visual effect
+     * 3) Bilibili JS API (window.player) if exposed
+     * 4) Click all matching Bilibili danmaku switch inputs / wrapper containers
+     * 5) Fallback to Bilibili's native 'D' keyboard shortcut if checkbox state didn't flip
      */
     fun buildSetDanmakuVisibleScript(visible: Boolean): String = """
         (function() {
             try {
+                window.__biliSpeedDanmakuTarget = $visible;
+                window.__biliSpeedDanmakuLockUntil = Date.now() + 1200;
+
                 if (document.documentElement) {
                     document.documentElement.classList.toggle('bilispeed-hide-danmaku', !$visible);
                 }
-                var cb = window.__biliSpeedFindDanmakuCheckbox
-                    ? window.__biliSpeedFindDanmakuCheckbox()
-                    : document.querySelector('.bpx-player-dm-switch input[type="checkbox"], .bui-danmaku-switch-input');
-                if (cb && !!cb.checked !== $visible) {
-                    cb.click();
+
+                // Channel 1: Try Bilibili desktop player JS API if available
+                try {
+                    if (window.player) {
+                        if (typeof window.player.setDanmakuEnable === 'function') {
+                            window.player.setDanmakuEnable($visible);
+                        } else if (window.player.danmaku) {
+                            if ($visible && typeof window.player.danmaku.open === 'function') {
+                                window.player.danmaku.open();
+                            } else if (!$visible && typeof window.player.danmaku.close === 'function') {
+                                window.player.danmaku.close();
+                            } else if (typeof window.player.danmaku.visible === 'function') {
+                                window.player.danmaku.visible($visible);
+                            }
+                        }
+                    }
+                } catch (_) {}
+
+                // Channel 2: Toggle all Bilibili danmaku switch checkboxes / containers
+                var list = window.__biliSpeedFindAllDanmakuCheckboxes
+                    ? window.__biliSpeedFindAllDanmakuCheckboxes()
+                    : Array.prototype.slice.call(document.querySelectorAll(
+                        '.bpx-player-dm-switch input[type="checkbox"], .bui-danmaku-switch-input, .bpx-player-dm-root input[type="checkbox"]'
+                    ));
+
+                for (var i = 0; i < list.length; i++) {
+                    var cb = list[i];
                     if (!!cb.checked !== $visible) {
-                        cb.checked = $visible;
-                        cb.dispatchEvent(new Event('input', { bubbles: true }));
-                        cb.dispatchEvent(new Event('change', { bubbles: true }));
+                        cb.click();
+                    }
+                    if (!!cb.checked !== $visible) {
+                        var wrap = cb.closest('.bpx-player-dm-switch, .bui-danmaku-switch, .bui-switch, label');
+                        if (wrap && wrap !== cb) wrap.click();
                     }
                 }
+
+                // Channel 3: Fallback to Bilibili's official 'D' hotkey if checkbox still didn't flip
+                var synced = list.length === 0;
+                for (var j = 0; j < list.length; j++) {
+                    if (!!list[j].checked === $visible) {
+                        synced = true;
+                        break;
+                    }
+                }
+                if (!synced) {
+                    var target = document.querySelector('.bpx-player-container') || document.body || document;
+                    var ev = new KeyboardEvent('keydown', {
+                        key: 'd',
+                        code: 'KeyD',
+                        keyCode: 68,
+                        which: 68,
+                        bubbles: true,
+                        cancelable: true
+                    });
+                    target.dispatchEvent(ev);
+                }
+
                 if ($visible) {
                     setTimeout(function() {
                         try { window.dispatchEvent(new Event('resize')); } catch (_) {}
-                    }, 80);
+                    }, 100);
                 }
                 setTimeout(function() {
                     if (window.__biliSpeedReportState) window.__biliSpeedReportState();
-                }, 150);
+                }, 180);
             } catch (_) {}
         })();
     """.trimIndent()
