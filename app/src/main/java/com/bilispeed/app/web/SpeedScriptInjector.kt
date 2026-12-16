@@ -12,10 +12,9 @@ object SpeedScriptInjector {
 
     /**
      * Installs or updates:
-     * 1. Persistent playbackRate + pitch preservation controller across Shadow DOM & iframes
-     * 2. Truly immersive direct video-surface long-press speed boost (blocks selection, context
-     *    menus, Bilibili hover/control popups while holding, and post-release accidental pause)
-     * 3. Non-intrusive open-app nag blocker
+     * 1. Persistent playbackRate + pitch preservation across Shadow DOM & iframes
+     * 2. Safe, non-freezing immersive video-surface long-press boost (auto-resets on rotation/resize)
+     * 3. Desktop Bilibili homepage symmetrical alignment polish + open-app nag blocker
      */
     fun buildInitAndApplyScript(
         speed: Float,
@@ -147,8 +146,7 @@ object SpeedScriptInjector {
                     }
 
                     function applyBaseStyles() {
-                        // 1. Immersive video surface style (always active: disables native touch callout / selection
-                        //    and hides Bilibili overlays cleanly during active long-press boost)
+                        // 1. Immersive video surface + Desktop Bilibili homepage symmetry polish
                         var baseId = 'bilispeed-immersive-style';
                         if (!document.getElementById(baseId)) {
                             var baseStyle = document.createElement('style');
@@ -175,10 +173,57 @@ object SpeedScriptInjector {
                                 '  visibility: hidden !important;',
                                 '  pointer-events: none !important;',
                                 '  transition: none !important;',
+                                '}',
+                                '/* Desktop Bilibili homepage symmetrical alignment (removes right white gutter) */',
+                                'html.bilispeed-desktop-home, html.bilispeed-desktop-home body {',
+                                '  overflow-x: hidden !important;',
+                                '  min-width: 0 !important;',
+                                '}',
+                                'html.bilispeed-desktop-home .palette-button-wrap,',
+                                'html.bilispeed-desktop-home .fixed-sidenav-storage {',
+                                '  display: none !important;',
+                                '}',
+                                'html.bilispeed-desktop-home #i_cecream,',
+                                'html.bilispeed-desktop-home .bili-feed4,',
+                                'html.bilispeed-desktop-home .bili-header,',
+                                'html.bilispeed-desktop-home .bili-header__channel {',
+                                '  min-width: 0 !important;',
+                                '  width: 100% !important;',
+                                '  max-width: 100% !important;',
+                                '  box-sizing: border-box !important;',
+                                '}',
+                                'html.bilispeed-desktop-home main.bili-feed4-layout,',
+                                'html.bilispeed-desktop-home .bili-feed4-layout,',
+                                'html.bilispeed-desktop-home .feed2 {',
+                                '  width: 100% !important;',
+                                '  max-width: 100% !important;',
+                                '  min-width: 0 !important;',
+                                '  margin-left: auto !important;',
+                                '  margin-right: auto !important;',
+                                '  padding-left: 16px !important;',
+                                '  padding-right: 16px !important;',
+                                '  box-sizing: border-box !important;',
+                                '}',
+                                'html.bilispeed-desktop-home .bili-feed4-layout .container,',
+                                'html.bilispeed-desktop-home .feed2 .container {',
+                                '  width: 100% !important;',
+                                '  max-width: 100% !important;',
+                                '  margin: 0 auto !important;',
+                                '  padding: 0 !important;',
+                                '  box-sizing: border-box !important;',
                                 '}'
                             ].join('\n');
                             (document.head || document.documentElement).appendChild(baseStyle);
                         }
+
+                        // Toggle desktop-home alignment class only on www.bilibili.com homepage
+                        try {
+                            var isDesktopHome = (location.hostname === 'www.bilibili.com') &&
+                                (location.pathname === '/' || location.pathname === '/index.html');
+                            if (document.documentElement) {
+                                document.documentElement.classList.toggle('bilispeed-desktop-home', isDesktopHome);
+                            }
+                        } catch (_) {}
 
                         // 2. Optional open-app nag blocker
                         var styleId = 'bilispeed-clean-style';
@@ -301,7 +346,7 @@ object SpeedScriptInjector {
                         var holdTimer = null;
                         var startX = 0;
                         var startY = 0;
-                        var suppressUntil = 0;
+                        var suppressClickUntil = 0;
                         var holdClassTimer = null;
 
                         function clearHoldTimer() {
@@ -311,6 +356,21 @@ object SpeedScriptInjector {
                             }
                         }
 
+                        function forceResetBoost() {
+                            clearHoldTimer();
+                            if (holdClassTimer) {
+                                clearTimeout(holdClassTimer);
+                                holdClassTimer = null;
+                            }
+                            window.__biliSpeedBoosting = false;
+                            suppressClickUntil = 0;
+                            hideBoostHud();
+                            if (document.documentElement) {
+                                document.documentElement.classList.remove('bilispeed-holding');
+                            }
+                            if (window.__biliSpeedApply) window.__biliSpeedApply(true);
+                        }
+
                         function startBoost() {
                             if (!window.__biliSpeedCfg || !window.__biliSpeedCfg.longPressBoost) return;
                             if (holdClassTimer) {
@@ -318,7 +378,6 @@ object SpeedScriptInjector {
                                 holdClassTimer = null;
                             }
                             window.__biliSpeedBoosting = true;
-                            suppressUntil = Date.now() + 60000;
                             clearAnyTextSelection();
                             if (document.documentElement) {
                                 document.documentElement.classList.add('bilispeed-holding');
@@ -334,13 +393,13 @@ object SpeedScriptInjector {
                             hideBoostHud();
                             clearAnyTextSelection();
                             if (window.__biliSpeedApply) window.__biliSpeedApply(true);
-                            // Keep suppressing Bilibili's synthetic click/hover overlays briefly on finger lift
-                            suppressUntil = Date.now() + 550;
+                            // Only suppress the single synthetic click right after releasing long-press
+                            suppressClickUntil = Date.now() + 350;
                             holdClassTimer = setTimeout(function() {
                                 if (document.documentElement) {
                                     document.documentElement.classList.remove('bilispeed-holding');
                                 }
-                            }, 350);
+                            }, 280);
                         }
 
                         document.addEventListener('touchstart', function(e) {
@@ -361,7 +420,6 @@ object SpeedScriptInjector {
                         document.addEventListener('touchmove', function(e) {
                             if (window.__biliSpeedBoosting) {
                                 e.preventDefault();
-                                e.stopImmediatePropagation();
                                 return;
                             }
                             if (!holdTimer || !e.touches || e.touches.length !== 1) return;
@@ -375,7 +433,6 @@ object SpeedScriptInjector {
                         document.addEventListener('touchend', function(e) {
                             if (window.__biliSpeedBoosting) {
                                 e.preventDefault();
-                                e.stopImmediatePropagation();
                                 stopBoost();
                                 return;
                             }
@@ -386,24 +443,30 @@ object SpeedScriptInjector {
                             stopBoost();
                         }, { capture: true, passive: true });
 
-                        // Block native context menu, text selection, and Bilibili's own long-press/hover popups
+                        // Always reset boost state on rotation / resize / fullscreen / tab switch so touch never locks
+                        window.addEventListener('resize', forceResetBoost, { passive: true });
+                        window.addEventListener('orientationchange', forceResetBoost, { passive: true });
+                        window.addEventListener('blur', forceResetBoost, { passive: true });
+                        document.addEventListener('fullscreenchange', forceResetBoost, { passive: true });
+                        document.addEventListener('visibilitychange', forceResetBoost, { passive: true });
+
                         ['contextmenu', 'selectstart'].forEach(function(evt) {
                             document.addEventListener(evt, function(e) {
-                                if (window.__biliSpeedBoosting || holdTimer || Date.now() < suppressUntil) {
+                                if (window.__biliSpeedBoosting || holdTimer || Date.now() < suppressClickUntil) {
                                     e.preventDefault();
                                     e.stopImmediatePropagation();
                                 }
                             }, true);
                         });
 
-                        ['click', 'mouseup', 'pointerup', 'mousedown', 'pointerdown'].forEach(function(evt) {
-                            document.addEventListener(evt, function(e) {
-                                if (window.__biliSpeedBoosting || Date.now() < suppressUntil) {
-                                    e.preventDefault();
-                                    e.stopImmediatePropagation();
-                                }
-                            }, true);
-                        });
+                        // Only swallow the synthetic click right after releasing long-press (never block pointerdown/mousedown!)
+                        document.addEventListener('click', function(e) {
+                            if (Date.now() < suppressClickUntil) {
+                                e.preventDefault();
+                                e.stopImmediatePropagation();
+                                suppressClickUntil = 0;
+                            }
+                        }, true);
                     }
 
                     window.__biliSpeedCollectMedia = collectMedia;
@@ -506,8 +569,8 @@ object SpeedScriptInjector {
     }
 
     /**
-     * Toggles true edge-to-edge web-fullscreen for Bilibili without relying on Chromium's
-     * user-gesture-restricted requestFullscreen() API (which fails when invoked from native UI).
+     * Toggles true edge-to-edge web-fullscreen for Bilibili video pages.
+     * Returns "ok" if a video/player was found and toggled, or "no_video" when called on non-video pages.
      */
     fun buildSetNativeFullscreenScript(enabled: Boolean): String = """
         (function() {
@@ -556,26 +619,38 @@ object SpeedScriptInjector {
 
                 var root = document.documentElement;
                 var webBtn = document.querySelector('.bpx-player-ctrl-web');
-                var container = document.querySelector('.bpx-player-container');
+                var container = document.querySelector('#bilibili-player, .bpx-player-container, .mplayer, .player-container');
+                var videos = [];
+                if (window.__biliSpeedCollectMedia) {
+                    window.__biliSpeedCollectMedia(document, videos);
+                } else {
+                    videos = Array.prototype.slice.call(document.querySelectorAll('video'));
+                }
+                var hasVideo = !!(container || videos.some(function(v) { return v.tagName === 'VIDEO'; }));
                 var isWebFull = !!(
                     (container && container.getAttribute('data-screen') === 'web') ||
                     (document.body && document.body.classList.contains('webscreen-fix'))
                 );
 
                 if ($enabled) {
+                    if (!hasVideo) return 'no_video';
                     if (root) root.classList.add('bilispeed-native-full');
                     if (webBtn && !isWebFull) {
                         webBtn.click();
                     }
                     window.dispatchEvent(new Event('resize'));
+                    return 'ok';
                 } else {
                     if (root) root.classList.remove('bilispeed-native-full');
                     if (webBtn && isWebFull) {
                         webBtn.click();
                     }
                     window.dispatchEvent(new Event('resize'));
+                    return 'ok';
                 }
-            } catch (_) {}
+            } catch (_) {
+                return 'error';
+            }
         })();
     """.trimIndent()
 }

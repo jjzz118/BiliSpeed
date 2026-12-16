@@ -14,6 +14,7 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
@@ -434,10 +435,18 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun enterNativeFullscreen() {
-        uiState = uiState.copy(isNativeFullscreen = true)
-        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-        hideSystemBars()
-        webView.evaluateJavascript(SpeedScriptInjector.buildSetNativeFullscreenScript(true), null)
+        webView.evaluateJavascript(SpeedScriptInjector.buildSetNativeFullscreenScript(true)) { raw ->
+            val result = raw?.trim()?.trim('"').orEmpty()
+            runOnUiThread {
+                if (result == "ok") {
+                    uiState = uiState.copy(isNativeFullscreen = true)
+                    requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                    hideSystemBars()
+                } else {
+                    Toast.makeText(this, "请先点开一个视频再点击全屏", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
     }
 
     private fun exitNativeFullscreen() {
