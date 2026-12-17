@@ -7,6 +7,7 @@ import android.widget.FrameLayout
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -47,10 +48,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
@@ -60,7 +59,6 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -87,6 +85,7 @@ import com.bilispeed.app.ui.components.HomeIcon
 import com.bilispeed.app.ui.components.RefreshIcon
 import com.bilispeed.app.ui.components.SearchIcon
 import com.bilispeed.app.ui.components.SlidersIcon
+import com.bilispeed.app.ui.components.SmoothBottomSheet
 import com.bilispeed.app.ui.components.UserIcon
 import com.bilispeed.app.ui.theme.ActiveGreen
 import com.bilispeed.app.ui.theme.BiliCyan
@@ -150,7 +149,9 @@ data class PlayerUiState(
     val immersiveMode: Boolean = false
 )
 
-@OptIn(ExperimentalMaterial3Api::class)
+private val SmoothEaseOut = CubicBezierEasing(0.22f, 1.0f, 0.36f, 1.0f)
+private val SmoothEaseIn = CubicBezierEasing(0.36f, 0.0f, 0.72f, 1.0f)
+
 @Composable
 fun BiliSpeedScreen(
     uiState: PlayerUiState,
@@ -221,11 +222,11 @@ fun BiliSpeedScreen(
             AnimatedVisibility(
                 visible = !uiState.immersiveMode,
                 enter = expandVertically(
-                    animationSpec = tween(220, easing = FastOutSlowInEasing)
-                ) + fadeIn(tween(180)),
+                    animationSpec = tween(220, easing = SmoothEaseOut)
+                ) + fadeIn(tween(180, easing = SmoothEaseOut)),
                 exit = shrinkVertically(
-                    animationSpec = tween(180, easing = FastOutSlowInEasing)
-                ) + fadeOut(tween(140))
+                    animationSpec = tween(170, easing = SmoothEaseIn)
+                ) + fadeOut(tween(140, easing = SmoothEaseIn))
             ) {
                 TopCinemaBar(
                     title = uiState.pageTitle.ifBlank { uiState.currentUrl },
@@ -294,13 +295,15 @@ fun BiliSpeedScreen(
                     modifier = Modifier.fillMaxSize()
                 )
 
-                // Conflict-free bottom-center restore capsule with spring enter animation
+                // Conflict-free bottom-center restore capsule with crisp ease-out motion
                 androidx.compose.animation.AnimatedVisibility(
                     visible = uiState.immersiveMode && !uiState.isFullscreen,
                     enter = slideInVertically(
-                        animationSpec = spring(dampingRatio = 0.78f, stiffness = 460f)
-                    ) { it / 2 } + fadeIn(tween(180)) + scaleIn(initialScale = 0.92f),
-                    exit = slideOutVertically(tween(150)) { it / 2 } + fadeOut(tween(130)),
+                        animationSpec = tween(220, easing = SmoothEaseOut)
+                    ) { it / 3 } + fadeIn(tween(190, easing = SmoothEaseOut)),
+                    exit = slideOutVertically(
+                        animationSpec = tween(160, easing = SmoothEaseIn)
+                    ) { it / 3 } + fadeOut(tween(140, easing = SmoothEaseIn)),
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .padding(bottom = 16.dp)
@@ -355,11 +358,11 @@ fun BiliSpeedScreen(
             AnimatedVisibility(
                 visible = !uiState.immersiveMode,
                 enter = expandVertically(
-                    animationSpec = tween(220, easing = FastOutSlowInEasing)
-                ) + fadeIn(tween(180)),
+                    animationSpec = tween(220, easing = SmoothEaseOut)
+                ) + fadeIn(tween(180, easing = SmoothEaseOut)),
                 exit = shrinkVertically(
-                    animationSpec = tween(180, easing = FastOutSlowInEasing)
-                ) + fadeOut(tween(140))
+                    animationSpec = tween(170, easing = SmoothEaseIn)
+                ) + fadeOut(tween(140, easing = SmoothEaseIn))
             ) {
                 BottomCinemaDock(
                     targetSpeed = uiState.targetSpeed,
@@ -431,15 +434,10 @@ fun BiliSpeedScreen(
                 )
             }
         }
-    }
-
-    if (showSpeedSheet) {
-        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        ModalBottomSheet(
-            onDismissRequest = { showSpeedSheet = false },
-            sheetState = sheetState,
-            containerColor = colors.bgSurface,
-            scrimColor = Color.Black.copy(alpha = 0.45f)
+        // In-window SmoothBottomSheets: zero Dialog window flicker, full enter/exit physics & drag-to-dismiss
+        SmoothBottomSheet(
+            visible = showSpeedSheet,
+            onDismissRequest = { showSpeedSheet = false }
         ) {
             SpeedControlSheetContent(
                 uiState = uiState,
@@ -453,15 +451,10 @@ fun BiliSpeedScreen(
                 }
             )
         }
-    }
 
-    if (showSettingsSheet) {
-        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        ModalBottomSheet(
-            onDismissRequest = { showSettingsSheet = false },
-            sheetState = sheetState,
-            containerColor = colors.bgSurface,
-            scrimColor = Color.Black.copy(alpha = 0.45f)
+        SmoothBottomSheet(
+            visible = showSettingsSheet,
+            onDismissRequest = { showSettingsSheet = false }
         ) {
             SettingsSheetContent(
                 uiState = uiState,
