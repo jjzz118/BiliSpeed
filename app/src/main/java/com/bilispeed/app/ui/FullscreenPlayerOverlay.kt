@@ -1,5 +1,8 @@
 package com.bilispeed.app.ui
 
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.BatteryManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -63,14 +66,19 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -94,6 +102,8 @@ import com.bilispeed.app.web.SubtitleOption
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -124,14 +134,22 @@ fun CustomFullscreenPlayerOverlay(
     targetSpeed: Float,
     boostSpeed: Float,
     longPressBoostEnabled: Boolean,
+    zoneDoubleTapSeek: Boolean,
+    autoNextEpisode: Boolean,
+    isPortraitFullscreen: Boolean,
+    resumePromptSec: Double?,
     displayConfig: PlayerDisplayConfig,
     getBrightness: () -> Float,
     setBrightness: (Float) -> Unit,
     getVolume: () -> Float,
     setVolume: (Float) -> Unit,
     onExitFullscreen: () -> Unit,
+    onToggleFullscreenOrientation: () -> Unit,
     onTogglePlay: () -> Unit,
+    onSeekDelta: (Float) -> Unit,
     onSeekTo: (Double) -> Unit,
+    onRestartFromZero: () -> Unit,
+    onDismissResumePrompt: () -> Unit,
     onSelectSpeed: (Float) -> Unit,
     onSelectBoostSpeed: (Float) -> Unit,
     onLongPressBoostChange: (Boolean) -> Unit,
@@ -144,6 +162,8 @@ fun CustomFullscreenPlayerOverlay(
     onNextEpisode: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
+    val haptic = LocalHapticFeedback.current
+    val effectiveTitle = mediaState.videoTitle.ifBlank { title }
 
     var controlsVisible by remember { mutableStateOf(true) }
     var isLocked by remember { mutableStateOf(false) }
@@ -161,6 +181,11 @@ fun CustomFullscreenPlayerOverlay(
     var doubleTapHudVisible by remember { mutableStateOf(false) }
     var doubleTapHudTick by remember { mutableIntStateOf(0) }
     var lastDoubleTapIsPlay by remember { mutableStateOf(true) } // true=resumed playing, false=paused
+    var lastDoubleTapSeekDelta by remember { mutableIntStateOf(0) } // 0=play/pause, -10/10=zone seek
+
+    // Auto-next episode countdown when video reaches the end
+    var autoNextCountdown by remember { mutableStateOf<Int?>(null) }
+    var autoNextCancelledForTitle by remember { mutableStateOf<String?>(null) }
 
     // Slider local drag state so scrubbing feels instantaneous without jitter from 350ms JS bridge ticks
     var isScrubbingSlider by remember { mutableStateOf(false) }
@@ -176,11 +201,31 @@ fun CustomFullscreenPlayerOverlay(
     var anchorBannerVisible by remember { mutableStateOf(false) }
     var anchorBannerTick by remember { mutableIntStateOf(0) }
 
-    // Reset anchor when switching to a different video or episode
-    LaunchedEffect(title) {
+    // Reset anchor & auto-next cancel guard when switching to a different video or episode
+    LaunchedEffect(effectiveTitle) {
         anchorTime = null
         anchorBannerVisible = false
         isSnappedToAnchor = false
+        autoNextCountdown = null
+        autoNextCancelledForTitle = null
+    }
+
+    // Auto-next 3-second countdown when a multi-episode video finishes playing
+    LaunchedEffect(mediaState.isEnded, mediaState.hasNextEpisode, autoNextEpisode, autoNextCancelledForTitle, effectiveTitle) {
+        if (mediaState.isEnded &&
+            mediaState.hasNextEpisode &&
+            autoNextEpisode &&
+            autoNextCancelledForTitle != effectiveTitle
+        ) {
+            for (sec in 3 downTo 1) {
+                autoNextCountdown = sec
+                delay(1000)
+            }
+            autoNextCountdown = null
+            onNextEpisode()
+        } else {
+            autoNextCountdown = null
+        }
     }
 
     // Auto-clear anchor dot once normal playback catches back up to the remembered position
@@ -251,6 +296,7 @@ fun CustomFullscreenPlayerOverlay(
     val latestMedia by rememberUpdatedState(mediaState)
     val latestLocked by rememberUpdatedState(isLocked)
     val latestLongPressEnabled by rememberUpdatedState(longPressBoostEnabled)
+    val latestZoneDoubleTap by rememberUpdatedState(zoneDoubleTapSeek)
     val latestActiveModal by rememberUpdatedState(activeModal)
 
     // Pressing Back closes an open fullscreen panel first before exiting fullscreen
@@ -319,6 +365,7 @@ fun CustomFullscreenPlayerOverlay(
                                 boostTriggered = true
                                 isLongPressBoosting = true
                                 controlsVisible = false
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                 onLongPressBoostChange(true)
                             }
                         } else {
@@ -423,10 +470,24 @@ fun CustomFullscreenPlayerOverlay(
                                     pendingSingleTapJob?.cancel()
                                     pendingSingleTapJob = null
                                     lastTapTimeMs = 0L
-                                    lastDoubleTapIsPlay = !latestMedia.isPlaying
-                                    doubleTapHudVisible = true
-                                    doubleTapHudTick++
-                                    onTogglePlay()
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    if (latestZoneDoubleTap && startPos.x < viewW * 0.30f) {
+                                        lastDoubleTapSeekDelta = -10
+                                        doubleTapHudVisible = true
+                                        doubleTapHudTick++
+                                        onSeekDelta(-10f)
+                                    } else if (latestZoneDoubleTap && startPos.x > viewW * 0.70f) {
+                                        lastDoubleTapSeekDelta = 10
+                                        doubleTapHudVisible = true
+                                        doubleTapHudTick++
+                                        onSeekDelta(10f)
+                                    } else {
+                                        lastDoubleTapSeekDelta = 0
+                                        lastDoubleTapIsPlay = !latestMedia.isPlaying
+                                        doubleTapHudVisible = true
+                                        doubleTapHudTick++
+                                        onTogglePlay()
+                                    }
                                 } else {
                                     lastTapTimeMs = now
                                     pendingSingleTapJob?.cancel()
@@ -463,7 +524,11 @@ fun CustomFullscreenPlayerOverlay(
                 ) {
                     BoltIcon(color = BiliPink, size = 12.dp)
                     Text(
-                        text = "▶▶ ${formatSpeed(boostSpeed)}",
+                        text = if (mediaState.duration > 0.0) {
+                            "▶▶ ${formatSpeed(boostSpeed)} · ${formatTime(mediaState.currentTime)}"
+                        } else {
+                            "▶▶ ${formatSpeed(boostSpeed)}"
+                        },
                         color = Color.White,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold
@@ -523,14 +588,29 @@ fun CustomFullscreenPlayerOverlay(
                         )
                     }
                     DragGestureMode.NONE -> {
-                        Box(
-                            modifier = Modifier.padding(18.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            if (lastDoubleTapIsPlay) {
-                                PlayIcon(color = Color.White, size = 28.dp)
-                            } else {
-                                PauseIcon(color = Color.White, size = 28.dp)
+                        if (lastDoubleTapSeekDelta != 0) {
+                            val label = if (lastDoubleTapSeekDelta < 0) "◀◀ -10 秒" else "▶▶ +10 秒"
+                            Box(
+                                modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = label,
+                                    color = Color.White,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        } else {
+                            Box(
+                                modifier = Modifier.padding(18.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (lastDoubleTapIsPlay) {
+                                    PlayIcon(color = Color.White, size = 28.dp)
+                                } else {
+                                    PauseIcon(color = Color.White, size = 28.dp)
+                                }
                             }
                         }
                     }
@@ -563,6 +643,83 @@ fun CustomFullscreenPlayerOverlay(
             }
         }
 
+        // 3c. Cross-session resume toast (bottom-left, never overlaps bottom-center subtitles)
+        AnimatedVisibility(
+            visible = resumePromptSec != null && !barsVisible && !isLocked && activeModal == FullscreenModal.NONE,
+            enter = fadeIn(tween(180, easing = FsEaseOut)),
+            exit = fadeOut(tween(160, easing = FsEaseIn)),
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .displayCutoutPadding()
+                .padding(start = 20.dp, bottom = 22.dp)
+        ) {
+            resumePromptSec?.let { sec ->
+                BiliResumePromptStrip(
+                    resumedSeconds = sec,
+                    onRestart = onRestartFromZero,
+                    onDismiss = onDismissResumePrompt
+                )
+            }
+        }
+
+        // 3d. Auto-next episode countdown banner when video reaches the end
+        val countdown = autoNextCountdown
+        AnimatedVisibility(
+            visible = countdown != null && !isLocked && activeModal == FullscreenModal.NONE,
+            enter = fadeIn(tween(180, easing = FsEaseOut)),
+            exit = fadeOut(tween(150, easing = FsEaseIn)),
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .displayCutoutPadding()
+                .padding(start = 20.dp, bottom = if (barsVisible) 104.dp else 24.dp)
+        ) {
+            if (countdown != null) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = Color(0xDC151822),
+                    border = BorderStroke(1.dp, BiliPink.copy(alpha = 0.72f))
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = "${countdown} 秒后播放下一集",
+                            color = Color.White,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = "立即播放",
+                            color = BiliPink,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable {
+                                    autoNextCountdown = null
+                                    onNextEpisode()
+                                }
+                                .padding(horizontal = 4.dp, vertical = 2.dp)
+                        )
+                        Text(
+                            text = "取消",
+                            color = Color.White.copy(alpha = 0.72f),
+                            fontSize = 12.sp,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable {
+                                    autoNextCancelledForTitle = effectiveTitle
+                                    autoNextCountdown = null
+                                }
+                                .padding(horizontal = 4.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+            }
+        }
+
         // 4. Left-Center Lock / Unlock button (consistent muscle memory in one clean spot)
         AnimatedVisibility(
             visible = (isLocked && lockButtonVisible) || barsVisible,
@@ -584,6 +741,7 @@ fun CustomFullscreenPlayerOverlay(
                     .size(42.dp)
                     .clip(CircleShape)
                     .clickable {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         if (isLocked) {
                             isLocked = false
                             lockButtonVisible = false
@@ -640,7 +798,7 @@ fun CustomFullscreenPlayerOverlay(
                 }
 
                 Text(
-                    text = title.ifBlank { "正在播放" },
+                    text = effectiveTitle.ifBlank { "正在播放" },
                     color = Color.White,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.SemiBold,
@@ -648,6 +806,11 @@ fun CustomFullscreenPlayerOverlay(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
+
+                // Live wall-clock time & battery indicator (landscape only for clean portrait space)
+                if (!isPortraitFullscreen) {
+                    FullscreenStatusPill()
+                }
 
                 // CC / AI Subtitle toggle & personalized style drawer pill
                 val subText = when {
@@ -673,6 +836,16 @@ fun CustomFullscreenPlayerOverlay(
                     onClick = {
                         interactionTick++
                         onUpdateDisplayConfig(displayConfig.copy(videoFillCover = !displayConfig.videoFillCover))
+                    }
+                )
+
+                // Manual landscape / portrait orientation toggle
+                PlayerTopPill(
+                    text = if (isPortraitFullscreen) "横屏" else "竖屏",
+                    accent = false,
+                    onClick = {
+                        interactionTick++
+                        onToggleFullscreenOrientation()
                     }
                 )
             }
@@ -746,6 +919,9 @@ fun CustomFullscreenPlayerOverlay(
                             interactionTick++
                         },
                         onScrubMove = { frac, snapped ->
+                            if (snapped && !isSnappedToAnchor) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
                             isSnappedToAnchor = snapped
                             sliderDragSeconds = if (snapped && anchorTime != null) anchorTime!! else frac * duration
                             interactionTick++
@@ -972,7 +1148,10 @@ fun CustomFullscreenPlayerOverlay(
                                             .weight(1f)
                                             .height(36.dp)
                                             .clip(RoundedCornerShape(10.dp))
-                                            .clickable { onSelectSpeed(sp) },
+                                            .clickable {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                onSelectSpeed(sp)
+                                            },
                                         color = bg,
                                         shape = RoundedCornerShape(10.dp)
                                     ) {
@@ -2021,6 +2200,155 @@ private fun PlayerTopPill(
                 fontWeight = FontWeight.Medium,
                 maxLines = 1
             )
+        }
+    }
+}
+
+@Composable
+private fun FullscreenStatusPill() {
+    val context = LocalContext.current
+    var clockText by remember { mutableStateOf("") }
+    var batteryPct by remember { mutableIntStateOf(-1) }
+    var isCharging by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        val fmt = SimpleDateFormat("HH:mm", Locale.getDefault())
+        while (true) {
+            clockText = fmt.format(Date())
+            val intent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            if (intent != null) {
+                val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+                val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, 100).coerceAtLeast(1)
+                val status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
+                if (level >= 0) {
+                    batteryPct = (level * 100 / scale).coerceIn(0, 100)
+                }
+                isCharging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
+                    status == BatteryManager.BATTERY_STATUS_FULL
+            }
+            delay(15_000)
+        }
+    }
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = Modifier.padding(horizontal = 4.dp)
+    ) {
+        if (batteryPct >= 0) {
+            val fillColor = when {
+                isCharging -> Color(0xFF3DDC84)
+                batteryPct <= 15 -> Color(0xFFFF5252)
+                else -> Color.White.copy(alpha = 0.88f)
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                Canvas(modifier = Modifier.size(width = 18.dp, height = 10.dp)) {
+                    val bodyW = size.width - 2.5.dp.toPx()
+                    val strokeW = 1.dp.toPx()
+                    drawRoundRect(
+                        color = Color.White.copy(alpha = 0.72f),
+                        topLeft = Offset(0f, 0.5.dp.toPx()),
+                        size = Size(bodyW, size.height - 1.dp.toPx()),
+                        cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx()),
+                        style = Stroke(width = strokeW)
+                    )
+                    // Battery cap
+                    drawRoundRect(
+                        color = Color.White.copy(alpha = 0.72f),
+                        topLeft = Offset(bodyW + 0.8.dp.toPx(), size.height * 0.28f),
+                        size = Size(1.6.dp.toPx(), size.height * 0.44f),
+                        cornerRadius = CornerRadius(1.dp.toPx(), 1.dp.toPx())
+                    )
+                    // Charge level fill
+                    val innerPad = 2.dp.toPx()
+                    val availW = (bodyW - innerPad * 2f).coerceAtLeast(0f)
+                    val fillW = availW * (batteryPct / 100f)
+                    if (fillW > 0.5f) {
+                        drawRoundRect(
+                            color = fillColor,
+                            topLeft = Offset(innerPad, innerPad),
+                            size = Size(fillW, (size.height - innerPad * 2f).coerceAtLeast(1f)),
+                            cornerRadius = CornerRadius(1.dp.toPx(), 1.dp.toPx())
+                        )
+                    }
+                }
+                Text(
+                    text = if (isCharging) "⚡$batteryPct%" else "$batteryPct%",
+                    color = fillColor,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+        }
+        if (clockText.isNotEmpty()) {
+            Text(
+                text = clockText,
+                color = Color.White.copy(alpha = 0.88f),
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium
+            )
+        }
+    }
+}
+
+@Composable
+fun BiliResumePromptStrip(
+    resumedSeconds: Double,
+    onRestart: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = Color(0xCC151822),
+        border = BorderStroke(1.dp, Color(0x28FFFFFF))
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(topStart = 8.dp, bottomStart = 8.dp))
+                    .clickable(onClick = onDismiss)
+                    .padding(start = 10.dp, end = 8.dp, top = 6.dp, bottom = 6.dp)
+            ) {
+                Text(
+                    text = "×",
+                    color = Color.White.copy(alpha = 0.72f),
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .width(1.dp)
+                    .height(12.dp)
+                    .background(Color(0x2EFFFFFF))
+            )
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(topEnd = 8.dp, bottomEnd = 8.dp))
+                    .clickable(onClick = onRestart)
+                    .padding(start = 9.dp, end = 11.dp, top = 6.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = "已为您续播至 ${formatTime(resumedSeconds)}",
+                    color = Color.White.copy(alpha = 0.92f),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium
+                )
+                Text(
+                    text = "重头播放",
+                    color = BiliPink,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
         }
     }
 }

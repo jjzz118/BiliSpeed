@@ -71,6 +71,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -134,6 +136,9 @@ data class PlayerUiState(
     val preservePitch: Boolean = true,
     val keepScreenOn: Boolean = true,
     val autoDetectClipboard: Boolean = true,
+    val zoneDoubleTapSeek: Boolean = false,
+    val autoNextEpisode: Boolean = true,
+    val rememberPlaybackProgress: Boolean = true,
     val themeMode: Int = SpeedPrefs.THEME_SYSTEM,
     val fullscreenBadgeMode: Int = SpeedPrefs.BADGE_AUTO_EDGE,
     val displayConfig: PlayerDisplayConfig = PlayerDisplayConfig(),
@@ -146,8 +151,12 @@ data class PlayerUiState(
     val isLoggedIn: Boolean = false,
     val clipboardHintUrl: String? = null,
     val isFullscreen: Boolean = false,
+    val isPortraitFullscreen: Boolean = false,
     val fullscreenView: View? = null,
-    val immersiveMode: Boolean = false
+    val immersiveMode: Boolean = false,
+    val resumePromptSec: Double? = null,
+    val webCacheSizeText: String = "",
+    val cacheClearNotice: String? = null
 )
 
 private val SmoothEaseOut = CubicBezierEasing(0.22f, 1.0f, 0.36f, 1.0f)
@@ -169,6 +178,9 @@ fun BiliSpeedScreen(
     onSeekTo: (Double) -> Unit,
     onTogglePlay: () -> Unit,
     onExitFullscreen: () -> Unit,
+    onToggleFullscreenOrientation: () -> Unit,
+    onRestartFromZero: () -> Unit,
+    onDismissResumePrompt: () -> Unit,
     onLongPressBoostOverride: (Boolean) -> Unit,
     onToggleDanmaku: (Boolean) -> Unit,
     onSelectQuality: (Int) -> Unit,
@@ -189,6 +201,11 @@ fun BiliSpeedScreen(
     onTogglePreservePitch: (Boolean) -> Unit,
     onToggleKeepScreenOn: (Boolean) -> Unit,
     onToggleAutoClipboard: (Boolean) -> Unit,
+    onToggleZoneDoubleTapSeek: (Boolean) -> Unit,
+    onToggleAutoNextEpisode: (Boolean) -> Unit,
+    onToggleRememberPlayback: (Boolean) -> Unit,
+    onRefreshCacheSize: () -> Unit,
+    onClearWebCache: () -> Unit,
     onAcceptClipboardUrl: () -> Unit,
     onDismissClipboardUrl: () -> Unit,
     onUpdateSourceChange: (String) -> Unit,
@@ -235,15 +252,20 @@ fun BiliSpeedScreen(
                     isLoggedIn = uiState.isLoggedIn,
                     onBack = onNavigateBack,
                     onHome = onNavigateHome,
+                    onReload = onReload,
                     onOpenUrlDialog = { showUrlDialog = true },
                     onClickAccount = {
                         if (uiState.isLoggedIn) {
+                            onRefreshCacheSize()
                             showSettingsSheet = true
                         } else {
                             onOpenLogin()
                         }
                     },
-                    onOpenSettings = { showSettingsSheet = true }
+                    onOpenSettings = {
+                        onRefreshCacheSize()
+                        showSettingsSheet = true
+                    }
                 )
             }
 
@@ -295,6 +317,24 @@ fun BiliSpeedScreen(
                     },
                     modifier = Modifier.fillMaxSize()
                 )
+
+                // Portrait cross-session resume toast (bottom-left)
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = !uiState.isFullscreen && uiState.resumePromptSec != null,
+                    enter = fadeIn(tween(180, easing = SmoothEaseOut)),
+                    exit = fadeOut(tween(150, easing = SmoothEaseIn)),
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(start = 12.dp, bottom = if (uiState.immersiveMode) 56.dp else 14.dp)
+                ) {
+                    uiState.resumePromptSec?.let { sec ->
+                        BiliResumePromptStrip(
+                            resumedSeconds = sec,
+                            onRestart = onRestartFromZero,
+                            onDismiss = onDismissResumePrompt
+                        )
+                    }
+                }
 
                 // Conflict-free bottom-center restore capsule with crisp ease-out motion
                 androidx.compose.animation.AnimatedVisibility(
@@ -414,14 +454,22 @@ fun BiliSpeedScreen(
                     targetSpeed = uiState.targetSpeed,
                     boostSpeed = uiState.boostSpeed,
                     longPressBoostEnabled = uiState.longPressBoostEnabled,
+                    zoneDoubleTapSeek = uiState.zoneDoubleTapSeek,
+                    autoNextEpisode = uiState.autoNextEpisode,
+                    isPortraitFullscreen = uiState.isPortraitFullscreen,
+                    resumePromptSec = uiState.resumePromptSec,
                     displayConfig = uiState.displayConfig,
                     getBrightness = getBrightness,
                     setBrightness = setBrightness,
                     getVolume = getVolume,
                     setVolume = setVolume,
                     onExitFullscreen = onExitFullscreen,
+                    onToggleFullscreenOrientation = onToggleFullscreenOrientation,
                     onTogglePlay = onTogglePlay,
+                    onSeekDelta = onSeekDelta,
                     onSeekTo = onSeekTo,
+                    onRestartFromZero = onRestartFromZero,
+                    onDismissResumePrompt = onDismissResumePrompt,
                     onSelectSpeed = onSelectSpeed,
                     onSelectBoostSpeed = onBoostSpeedChange,
                     onLongPressBoostChange = onLongPressBoostOverride,
@@ -481,6 +529,10 @@ fun BiliSpeedScreen(
                 onToggleBlockAppPrompts = onToggleBlockAppPrompts,
                 onToggleAutoClipboard = onToggleAutoClipboard,
                 onToggleKeepScreenOn = onToggleKeepScreenOn,
+                onToggleZoneDoubleTapSeek = onToggleZoneDoubleTapSeek,
+                onToggleAutoNextEpisode = onToggleAutoNextEpisode,
+                onToggleRememberPlayback = onToggleRememberPlayback,
+                onClearWebCache = onClearWebCache,
                 onUpdateSourceChange = onUpdateSourceChange,
                 onDownloadProxyChange = onDownloadProxyChange,
                 onToggleAutoCheckUpdate = onToggleAutoCheckUpdate,
@@ -526,6 +578,7 @@ private fun TopCinemaBar(
     isLoggedIn: Boolean,
     onBack: () -> Unit,
     onHome: () -> Unit,
+    onReload: () -> Unit,
     onOpenUrlDialog: () -> Unit,
     onClickAccount: () -> Unit,
     onOpenSettings: () -> Unit
@@ -554,8 +607,7 @@ private fun TopCinemaBar(
                 modifier = Modifier
                     .weight(1f)
                     .height(36.dp)
-                    .clip(RoundedCornerShape(18.dp))
-                    .clickable(onClick = onOpenUrlDialog),
+                    .clip(RoundedCornerShape(18.dp)),
                 color = colors.bgCard,
                 border = BorderStroke(1.dp, colors.borderSubtle),
                 shape = RoundedCornerShape(18.dp)
@@ -563,18 +615,36 @@ private fun TopCinemaBar(
                 Row(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(horizontal = 12.dp),
+                        .padding(start = 12.dp, end = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    SearchIcon(color = colors.textSecondary, size = 14.dp)
-                    Text(
-                        text = title.ifBlank { "搜索视频或粘贴 BV 号" },
-                        color = colors.textPrimary,
-                        fontSize = 13.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxSize()
+                            .clickable(onClick = onOpenUrlDialog),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                    ) {
+                        SearchIcon(color = colors.textSecondary, size = 14.dp)
+                        Text(
+                            text = title.ifBlank { "搜索视频或粘贴 BV 号" },
+                            color = colors.textPrimary,
+                            fontSize = 13.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(CircleShape)
+                            .bounceClickable(onClick = onReload),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        RefreshIcon(color = colors.textSecondary, size = 14.dp)
+                    }
                 }
             }
 
@@ -674,7 +744,8 @@ private fun BottomCinemaDock(
                     }
                 }
 
-                // Scrollable quick speed chips
+                // Scrollable quick speed chips with subtle haptic feedback
+                val haptic = LocalHapticFeedback.current
                 Row(
                     modifier = Modifier
                         .weight(1f)
@@ -688,7 +759,10 @@ private fun BottomCinemaDock(
                         SpeedPill(
                             label = formatSpeed(speed),
                             selected = selected,
-                            onClick = { onSelectSpeed(speed) }
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSelectSpeed(speed)
+                            }
                         )
                     }
                 }
@@ -911,6 +985,10 @@ private fun SettingsSheetContent(
     onToggleBlockAppPrompts: (Boolean) -> Unit,
     onToggleAutoClipboard: (Boolean) -> Unit,
     onToggleKeepScreenOn: (Boolean) -> Unit,
+    onToggleZoneDoubleTapSeek: (Boolean) -> Unit,
+    onToggleAutoNextEpisode: (Boolean) -> Unit,
+    onToggleRememberPlayback: (Boolean) -> Unit,
+    onClearWebCache: () -> Unit,
     onUpdateSourceChange: (String) -> Unit,
     onDownloadProxyChange: (String) -> Unit,
     onToggleAutoCheckUpdate: (Boolean) -> Unit,
@@ -1108,6 +1186,53 @@ private fun SettingsSheetContent(
                 checked = uiState.keepScreenOn,
                 onCheckedChange = onToggleKeepScreenOn
             )
+            HorizontalDivider(color = colors.borderSubtle, thickness = 0.5.dp)
+            SettingSwitchRow(
+                title = "本地断点续播记忆",
+                subtitle = "自动记住最近 50 个视频的观看进度，未登录也能续播",
+                checked = uiState.rememberPlaybackProgress,
+                onCheckedChange = onToggleRememberPlayback
+            )
+            HorizontalDivider(color = colors.borderSubtle, thickness = 0.5.dp)
+            SettingSwitchRow(
+                title = "播完自动播放下一集",
+                subtitle = "多 P 与合集播完后 3 秒倒计时自动续播（可随时取消）",
+                checked = uiState.autoNextEpisode,
+                onCheckedChange = onToggleAutoNextEpisode
+            )
+            HorizontalDivider(color = colors.borderSubtle, thickness = 0.5.dp)
+            SettingSwitchRow(
+                title = "全屏分区双击快退 / 快进",
+                subtitle = "开启后双击左侧 -10 秒、中间暂停、右侧 +10 秒",
+                checked = uiState.zoneDoubleTapSeek,
+                onCheckedChange = onToggleZoneDoubleTapSeek
+            )
+        }
+
+        // Card 4b: Storage & WebView Cache Cleaner (keeps Bilibili login cookies intact)
+        SheetCard {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("网页缓存清理", color = colors.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        text = uiState.cacheClearNotice
+                            ?: "当前缓存 ${uiState.webCacheSizeText.ifBlank { "计算中..." }}（清理保留 B 站登录态）",
+                        color = if (uiState.cacheClearNotice != null) ActiveGreen else colors.textSecondary,
+                        fontSize = 11.sp
+                    )
+                }
+                OutlinedButton(
+                    onClick = onClearWebCache,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                    modifier = Modifier.height(32.dp)
+                ) {
+                    Text("一键清理", color = colors.textPrimary, fontSize = 12.sp)
+                }
+            }
         }
 
         // Card 5: Auto Update

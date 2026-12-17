@@ -112,6 +112,21 @@ class SpeedPrefs(context: Context) {
         get() = prefs.getBoolean(KEY_DM_BLOCK_COLOR, false)
         set(value) = prefs.edit().putBoolean(KEY_DM_BLOCK_COLOR, value).apply()
 
+    // Optional zone double-tap: left -10s / center play-pause / right +10s
+    var zoneDoubleTapSeek: Boolean
+        get() = prefs.getBoolean(KEY_ZONE_DOUBLE_TAP_SEEK, false)
+        set(value) = prefs.edit().putBoolean(KEY_ZONE_DOUBLE_TAP_SEEK, value).apply()
+
+    // Auto-countdown to next episode when video ends
+    var autoNextEpisode: Boolean
+        get() = prefs.getBoolean(KEY_AUTO_NEXT_EPISODE, true)
+        set(value) = prefs.edit().putBoolean(KEY_AUTO_NEXT_EPISODE, value).apply()
+
+    // Local resume-playback history toggle
+    var rememberPlaybackProgress: Boolean
+        get() = prefs.getBoolean(KEY_REMEMBER_PLAYBACK, true)
+        set(value) = prefs.edit().putBoolean(KEY_REMEMBER_PLAYBACK, value).apply()
+
     companion object {
         const val MIN_SPEED = 0.25f
         const val MAX_SPEED = 8.0f
@@ -155,5 +170,8 @@ class SpeedPrefs(context: Context) {
         private const val KEY_DM_BLOCK_BOTTOM = "dm_block_bottom"
         private const val KEY_DM_BLOCK_SCROLL = "dm_block_scroll"
         private const val KEY_DM_BLOCK_COLOR = "dm_block_color"
+        private const val KEY_ZONE_DOUBLE_TAP_SEEK = "zone_double_tap_seek"
+        private const val KEY_AUTO_NEXT_EPISODE = "auto_next_episode"
+        private const val KEY_REMEMBER_PLAYBACK = "remember_playback_progress"
     }
 }

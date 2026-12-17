@@ -28,6 +28,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
+import com.bilispeed.app.data.PlaybackHistoryStore
 import com.bilispeed.app.data.SpeedPrefs
 import com.bilispeed.app.ui.BiliSpeedScreen
 import com.bilispeed.app.ui.PlayerUiState
@@ -42,19 +43,27 @@ import com.bilispeed.app.web.BiliWebBridge
 import com.bilispeed.app.web.PlayerDisplayConfig
 import com.bilispeed.app.web.SpeedScriptInjector
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
 class MainActivity : ComponentActivity() {
 
     private lateinit var prefs: SpeedPrefs
+    private lateinit var historyStore: PlaybackHistoryStore
     private lateinit var webView: WebView
 
     private var customViewCallback: WebChromeClient.CustomViewCallback? = null
     private var lastHandledClipboardUrl: String? = null
+    private var lastResumedVideoKey: String? = null
+    private var lastSavedHistoryMs = 0L
+    private var resumePromptHideJob: Job? = null
     private var updateDownloadJob: Job? = null
     private var pendingInstallApk: File? = null
     private var pendingInstallRelease: ReleaseInfo? = null
@@ -72,6 +81,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
 
         prefs = SpeedPrefs(this)
+        historyStore = PlaybackHistoryStore(this)
         uiState = PlayerUiState(
             targetSpeed = prefs.targetSpeed,
             boostSpeed = prefs.boostSpeed,
@@ -82,6 +92,9 @@ class MainActivity : ComponentActivity() {
             preservePitch = prefs.preservePitch,
             keepScreenOn = prefs.keepScreenOn,
             autoDetectClipboard = prefs.autoDetectClipboard,
+            zoneDoubleTapSeek = prefs.zoneDoubleTapSeek,
+            autoNextEpisode = prefs.autoNextEpisode,
+            rememberPlaybackProgress = prefs.rememberPlaybackProgress,
             themeMode = prefs.themeMode,
             fullscreenBadgeMode = prefs.fullscreenBadgeMode,
             displayConfig = PlayerDisplayConfig(
@@ -178,6 +191,26 @@ class MainActivity : ComponentActivity() {
                     onExitFullscreen = {
                         exitFullscreen()
                     },
+                    onToggleFullscreenOrientation = {
+                        val nextPortrait = !uiState.isPortraitFullscreen
+                        uiState = uiState.copy(isPortraitFullscreen = nextPortrait)
+                        requestedOrientation = if (nextPortrait) {
+                            ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+                        } else {
+                            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                        }
+                    },
+                    onRestartFromZero = {
+                        resumePromptHideJob?.cancel()
+                        uiState = uiState.copy(resumePromptSec = null)
+                        val key = PlaybackHistoryStore.extractVideoKey(webView.url ?: uiState.currentUrl)
+                        if (key != null) historyStore.clearRecord(key)
+                        webView.evaluateJavascript(SpeedScriptInjector.buildSetTimeScript(0.0), null)
+                    },
+                    onDismissResumePrompt = {
+                        resumePromptHideJob?.cancel()
+                        uiState = uiState.copy(resumePromptSec = null)
+                    },
                     onLongPressBoostOverride = { active ->
                         webView.evaluateJavascript(SpeedScriptInjector.buildSetBoostOverrideScript(active), null)
                     },
@@ -244,6 +277,23 @@ class MainActivity : ComponentActivity() {
                             clipboardHintUrl = if (enabled) uiState.clipboardHintUrl else null
                         )
                     },
+                    onToggleZoneDoubleTapSeek = { enabled ->
+                        prefs.zoneDoubleTapSeek = enabled
+                        uiState = uiState.copy(zoneDoubleTapSeek = enabled)
+                    },
+                    onToggleAutoNextEpisode = { enabled ->
+                        prefs.autoNextEpisode = enabled
+                        uiState = uiState.copy(autoNextEpisode = enabled)
+                    },
+                    onToggleRememberPlayback = { enabled ->
+                        prefs.rememberPlaybackProgress = enabled
+                        uiState = uiState.copy(
+                            rememberPlaybackProgress = enabled,
+                            resumePromptSec = if (enabled) uiState.resumePromptSec else null
+                        )
+                    },
+                    onRefreshCacheSize = { refreshWebCacheSize() },
+                    onClearWebCache = { clearWebCacheKeepingCookies() },
                     onAcceptClipboardUrl = {
                         val url = uiState.clipboardHintUrl
                         uiState = uiState.copy(clipboardHintUrl = null)
@@ -402,7 +452,11 @@ class MainActivity : ComponentActivity() {
             addJavascriptInterface(
                 BiliWebBridge { state ->
                     runOnUiThread {
-                        uiState = uiState.copy(mediaState = state)
+                        uiState = uiState.copy(
+                            mediaState = state,
+                            pageTitle = if (state.videoTitle.isNotBlank()) state.videoTitle else uiState.pageTitle
+                        )
+                        handleLocalPlaybackMemory(state)
                     }
                 },
                 "BiliSpeedBridge"
@@ -461,11 +515,17 @@ class MainActivity : ComponentActivity() {
                         return
                     }
                     customViewCallback = callback
+                    val portraitVideo = uiState.mediaState.isPortraitVideo
                     uiState = uiState.copy(
                         isFullscreen = true,
+                        isPortraitFullscreen = portraitVideo,
                         fullscreenView = view
                     )
-                    requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                    requestedOrientation = if (portraitVideo) {
+                        ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+                    } else {
+                        ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                    }
                     hideSystemBars()
                     webView.evaluateJavascript(SpeedScriptInjector.buildSetNativeFsModeScript(true), null)
                 }
@@ -482,6 +542,7 @@ class MainActivity : ComponentActivity() {
         customViewCallback = null
         uiState = uiState.copy(
             isFullscreen = false,
+            isPortraitFullscreen = false,
             fullscreenView = null
         )
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
@@ -853,6 +914,114 @@ class MainActivity : ComponentActivity() {
         }
         val encoded = java.net.URLEncoder.encode(returnUrl, "UTF-8")
         loadUrl("https://passport.bilibili.com/login?gourl=$encoded")
+    }
+
+    private fun handleLocalPlaybackMemory(state: com.bilispeed.app.web.MediaPlaybackState) {
+        if (!uiState.rememberPlaybackProgress || !state.hasVideo || state.duration < PlaybackHistoryStore.MIN_DURATION_SEC) {
+            return
+        }
+        val activeUrl = webView.url ?: uiState.currentUrl
+        val videoKey = PlaybackHistoryStore.extractVideoKey(activeUrl) ?: return
+
+        if (videoKey != lastResumedVideoKey) {
+            lastResumedVideoKey = videoKey
+            val saved = historyStore.getRecord(videoKey)
+            if (saved != null &&
+                saved.positionSec >= 12.0 &&
+                saved.positionSec < state.duration - 12.0 &&
+                state.currentTime < 8.0
+            ) {
+                webView.evaluateJavascript(SpeedScriptInjector.buildSetTimeScript(saved.positionSec), null)
+                uiState = uiState.copy(resumePromptSec = saved.positionSec)
+                resumePromptHideJob?.cancel()
+                resumePromptHideJob = lifecycleScope.launch {
+                    delay(6_500L)
+                    uiState = uiState.copy(resumePromptSec = null)
+                }
+                return
+            }
+        }
+
+        val now = android.os.SystemClock.uptimeMillis()
+        if (state.isEnded || now - lastSavedHistoryMs >= 4_000L) {
+            lastSavedHistoryMs = now
+            historyStore.saveProgress(videoKey, state.currentTime, state.duration)
+        }
+    }
+
+    private fun refreshWebCacheSize() {
+        lifecycleScope.launch(Dispatchers.IO) {
+            val bytes = calculateWebCacheBytes()
+            val formatted = formatBytesHuman(bytes)
+            withContext(Dispatchers.Main) {
+                uiState = uiState.copy(
+                    webCacheSizeText = formatted,
+                    cacheClearNotice = null
+                )
+            }
+        }
+    }
+
+    private fun clearWebCacheKeepingCookies() {
+        lifecycleScope.launch {
+            val beforeBytes = withContext(Dispatchers.IO) { calculateWebCacheBytes() }
+            webView.clearCache(true)
+            withContext(Dispatchers.IO) {
+                deleteWebCacheFiles()
+            }
+            val afterBytes = withContext(Dispatchers.IO) { calculateWebCacheBytes() }
+            val freed = (beforeBytes - afterBytes).coerceAtLeast(0L)
+            uiState = uiState.copy(
+                webCacheSizeText = formatBytesHuman(afterBytes),
+                cacheClearNotice = "已清理 ${formatBytesHuman(freed)} 缓存（已保留 B 站登录态）"
+            )
+        }
+    }
+
+    private fun getWebCacheDirs(): List<File> {
+        val list = mutableListOf<File>()
+        cacheDir.listFiles()?.forEach { child ->
+            if (child.name != "updates") list.add(child)
+        }
+        val webViewDir = File(dataDir, "app_webview")
+        listOf(
+            File(webViewDir, "Default/Cache"),
+            File(webViewDir, "Default/Code Cache"),
+            File(webViewDir, "Default/GPUCache"),
+            File(webViewDir, "Cache")
+        ).forEach { dir ->
+            if (dir.exists()) list.add(dir)
+        }
+        return list
+    }
+
+    private fun calculateWebCacheBytes(): Long {
+        fun dirSize(f: File): Long {
+            if (!f.exists()) return 0L
+            if (f.isFile) return f.length()
+            return f.listFiles()?.sumOf { dirSize(it) } ?: 0L
+        }
+        return getWebCacheDirs().sumOf { dirSize(it) }
+    }
+
+    private fun deleteWebCacheFiles() {
+        getWebCacheDirs().forEach { target ->
+            try {
+                if (target.isDirectory) {
+                    target.deleteRecursively()
+                } else {
+                    target.delete()
+                }
+            } catch (_: Exception) {
+                // Ignore locked files
+            }
+        }
+    }
+
+    private fun formatBytesHuman(bytes: Long): String = when {
+        bytes >= 1024L * 1024L -> String.format(Locale.US, "%.1f MB", bytes / (1024f * 1024f))
+        bytes >= 1024L -> String.format(Locale.US, "%.0f KB", bytes / 1024f)
+        else -> "0 KB"
     }
 
     private fun logoutBilibili() {
