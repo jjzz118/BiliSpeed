@@ -10,9 +10,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -64,6 +62,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.text.font.FontWeight
@@ -93,8 +92,8 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-private val FsEaseOut = CubicBezierEasing(0.22f, 1.0f, 0.36f, 1.0f)
-private val FsEaseIn = CubicBezierEasing(0.36f, 0.0f, 0.72f, 1.0f)
+private val FsEaseOut = CubicBezierEasing(0.18f, 1.0f, 0.30f, 1.0f)
+private val FsEaseIn = CubicBezierEasing(0.25f, 0.0f, 0.45f, 1.0f)
 
 private enum class DragGestureMode {
     NONE,
@@ -491,13 +490,13 @@ fun CustomFullscreenPlayerOverlay(
             }
         }
 
-        // 5. Custom Top Control Bar (short-travel silky slide + synchronized fade, cutout-safe)
+        // 5. Custom Top Control Bar (airy fade + subtle 10% drift, cutout-safe)
         AnimatedVisibility(
             visible = barsVisible,
-            enter = slideInVertically(tween(220, easing = FsEaseOut)) { -it / 3 } +
-                fadeIn(tween(190, easing = FsEaseOut)),
-            exit = slideOutVertically(tween(165, easing = FsEaseIn)) { -it / 3 } +
-                fadeOut(tween(145, easing = FsEaseIn)),
+            enter = slideInVertically(tween(200, easing = FsEaseOut)) { -it / 8 } +
+                fadeIn(tween(185, easing = FsEaseOut)),
+            exit = slideOutVertically(tween(145, easing = FsEaseIn)) { -it / 8 } +
+                fadeOut(tween(135, easing = FsEaseIn)),
             modifier = Modifier.align(Alignment.TopCenter)
         ) {
             Row(
@@ -563,13 +562,13 @@ fun CustomFullscreenPlayerOverlay(
             }
         }
 
-        // 6. Custom Bottom Control Bar (short-travel silky slide + balanced Left/Right controls)
+        // 6. Custom Bottom Control Bar (airy fade + subtle 10% drift)
         AnimatedVisibility(
             visible = barsVisible,
-            enter = slideInVertically(tween(220, easing = FsEaseOut)) { it / 3 } +
-                fadeIn(tween(190, easing = FsEaseOut)),
-            exit = slideOutVertically(tween(165, easing = FsEaseIn)) { it / 3 } +
-                fadeOut(tween(145, easing = FsEaseIn)),
+            enter = slideInVertically(tween(200, easing = FsEaseOut)) { it / 8 } +
+                fadeIn(tween(185, easing = FsEaseOut)),
+            exit = slideOutVertically(tween(145, easing = FsEaseIn)) { it / 8 } +
+                fadeOut(tween(135, easing = FsEaseIn)),
             modifier = Modifier.align(Alignment.BottomCenter)
         ) {
             Column(
@@ -737,16 +736,16 @@ fun CustomFullscreenPlayerOverlay(
             }
         }
 
-        // 7. In-Fullscreen Speed & Long-Press Picker Modal (crisp zero-bounce ease-out)
+        // 7. In-Fullscreen Speed & Long-Press Picker Modal (anchored bloom from bottom-right speed pill)
         AnimatedVisibility(
             visible = activeModal == FullscreenModal.SPEED,
-            enter = fadeIn(tween(190, easing = FsEaseOut)),
-            exit = fadeOut(tween(150, easing = FsEaseIn))
+            enter = fadeIn(tween(185, easing = FsEaseOut)),
+            exit = fadeOut(tween(140, easing = FsEaseIn))
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.45f))
+                    .background(Color.Black.copy(alpha = 0.36f))
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
@@ -761,10 +760,15 @@ fun CustomFullscreenPlayerOverlay(
                     modifier = Modifier
                         .animateEnterExit(
                             enter = scaleIn(
-                                initialScale = 0.94f,
-                                animationSpec = tween(210, easing = FsEaseOut)
+                                initialScale = 0.88f,
+                                transformOrigin = TransformOrigin(0.84f, 0.90f),
+                                animationSpec = tween(200, easing = FsEaseOut)
                             ),
-                            exit = scaleOut(targetScale = 0.95f, animationSpec = tween(150, easing = FsEaseIn))
+                            exit = scaleOut(
+                                targetScale = 0.90f,
+                                transformOrigin = TransformOrigin(0.84f, 0.90f),
+                                animationSpec = tween(145, easing = FsEaseIn)
+                            )
                         )
                         .padding(horizontal = 24.dp, vertical = 14.dp)
                         .widthIn(min = 320.dp, max = 460.dp)
@@ -889,17 +893,25 @@ fun CustomFullscreenPlayerOverlay(
             }
         }
 
-        // 8. In-Fullscreen Quality Switcher Modal (scrim fades cleanly; only right sheet glides in)
+        // 8. In-Fullscreen Quality Switcher Modal (anchored right-edge bloom)
         AnimatedVisibility(
             visible = activeModal == FullscreenModal.QUALITY,
-            enter = fadeIn(tween(190, easing = FsEaseOut)),
-            exit = fadeOut(tween(150, easing = FsEaseIn))
+            enter = fadeIn(tween(185, easing = FsEaseOut)),
+            exit = fadeOut(tween(140, easing = FsEaseIn))
         ) {
             QualityPickerModal(
                 qualities = mediaState.qualities,
                 drawerModifier = Modifier.animateEnterExit(
-                    enter = slideInHorizontally(tween(220, easing = FsEaseOut)) { it / 3 },
-                    exit = slideOutHorizontally(tween(165, easing = FsEaseIn)) { it / 3 }
+                    enter = scaleIn(
+                        initialScale = 0.92f,
+                        transformOrigin = TransformOrigin(1.0f, 0.5f),
+                        animationSpec = tween(200, easing = FsEaseOut)
+                    ),
+                    exit = scaleOut(
+                        targetScale = 0.93f,
+                        transformOrigin = TransformOrigin(1.0f, 0.5f),
+                        animationSpec = tween(145, easing = FsEaseIn)
+                    )
                 ),
                 onSelect = { idx ->
                     onSelectQuality(idx)
@@ -912,8 +924,8 @@ fun CustomFullscreenPlayerOverlay(
         // 9. In-Fullscreen Subtitle & Style Personalization Modal (light backdrop for live preview)
         AnimatedVisibility(
             visible = activeModal == FullscreenModal.SUBTITLE,
-            enter = fadeIn(tween(190, easing = FsEaseOut)),
-            exit = fadeOut(tween(150, easing = FsEaseIn))
+            enter = fadeIn(tween(185, easing = FsEaseOut)),
+            exit = fadeOut(tween(140, easing = FsEaseIn))
         ) {
             SubtitlePickerModal(
                 hasSubtitles = mediaState.hasSubtitles,
@@ -923,8 +935,16 @@ fun CustomFullscreenPlayerOverlay(
                 subtitleBgAlpha = displayConfig.subtitleBgAlpha,
                 subtitleFontScale = displayConfig.subtitleFontScale,
                 drawerModifier = Modifier.animateEnterExit(
-                    enter = slideInHorizontally(tween(220, easing = FsEaseOut)) { it / 3 },
-                    exit = slideOutHorizontally(tween(165, easing = FsEaseIn)) { it / 3 }
+                    enter = scaleIn(
+                        initialScale = 0.92f,
+                        transformOrigin = TransformOrigin(1.0f, 0.25f),
+                        animationSpec = tween(200, easing = FsEaseOut)
+                    ),
+                    exit = scaleOut(
+                        targetScale = 0.93f,
+                        transformOrigin = TransformOrigin(1.0f, 0.25f),
+                        animationSpec = tween(145, easing = FsEaseIn)
+                    )
                 ),
                 onSelect = { idx ->
                     onSelectSubtitle(idx)
@@ -954,15 +974,23 @@ fun CustomFullscreenPlayerOverlay(
         // 10. In-Fullscreen Native-Grade Danmaku Settings Modal (live preview)
         AnimatedVisibility(
             visible = activeModal == FullscreenModal.DANMAKU,
-            enter = fadeIn(tween(190, easing = FsEaseOut)),
-            exit = fadeOut(tween(150, easing = FsEaseIn))
+            enter = fadeIn(tween(185, easing = FsEaseOut)),
+            exit = fadeOut(tween(140, easing = FsEaseIn))
         ) {
             DanmakuSettingsModal(
                 danmakuEnabled = mediaState.danmakuVisible,
                 displayConfig = displayConfig,
                 drawerModifier = Modifier.animateEnterExit(
-                    enter = slideInHorizontally(tween(220, easing = FsEaseOut)) { it / 3 },
-                    exit = slideOutHorizontally(tween(165, easing = FsEaseIn)) { it / 3 }
+                    enter = scaleIn(
+                        initialScale = 0.92f,
+                        transformOrigin = TransformOrigin(1.0f, 0.75f),
+                        animationSpec = tween(200, easing = FsEaseOut)
+                    ),
+                    exit = scaleOut(
+                        targetScale = 0.93f,
+                        transformOrigin = TransformOrigin(1.0f, 0.75f),
+                        animationSpec = tween(145, easing = FsEaseIn)
+                    )
                 ),
                 onToggleDanmaku = onToggleDanmaku,
                 onUpdateDisplayConfig = onUpdateDisplayConfig,
@@ -973,14 +1001,22 @@ fun CustomFullscreenPlayerOverlay(
         // 11. In-Fullscreen Episode Picker Modal (multi-P / collection / bangumi)
         AnimatedVisibility(
             visible = activeModal == FullscreenModal.EPISODE,
-            enter = fadeIn(tween(190, easing = FsEaseOut)),
-            exit = fadeOut(tween(150, easing = FsEaseIn))
+            enter = fadeIn(tween(185, easing = FsEaseOut)),
+            exit = fadeOut(tween(140, easing = FsEaseIn))
         ) {
             EpisodePickerModal(
                 episodes = mediaState.episodes,
                 drawerModifier = Modifier.animateEnterExit(
-                    enter = slideInHorizontally(tween(220, easing = FsEaseOut)) { it / 3 },
-                    exit = slideOutHorizontally(tween(165, easing = FsEaseIn)) { it / 3 }
+                    enter = scaleIn(
+                        initialScale = 0.92f,
+                        transformOrigin = TransformOrigin(1.0f, 0.75f),
+                        animationSpec = tween(200, easing = FsEaseOut)
+                    ),
+                    exit = scaleOut(
+                        targetScale = 0.93f,
+                        transformOrigin = TransformOrigin(1.0f, 0.75f),
+                        animationSpec = tween(145, easing = FsEaseIn)
+                    )
                 ),
                 onSelect = { idx ->
                     onSelectEpisode(idx)

@@ -21,8 +21,8 @@ android {
         applicationId = "com.bilispeed.app"
         minSdk = 24
         targetSdk = 36
-        versionCode = 19
-        versionName = "2.3.3"
+        versionCode = 20
+        versionName = "2.3.4"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

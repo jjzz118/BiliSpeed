@@ -69,6 +69,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -78,6 +79,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.bilispeed.app.BuildConfig
 import com.bilispeed.app.data.SpeedPrefs
+import com.bilispeed.app.ui.components.AnchoredPopPanel
 import com.bilispeed.app.ui.components.BackIcon
 import com.bilispeed.app.ui.components.BoltIcon
 import com.bilispeed.app.ui.components.CloseIcon
@@ -85,7 +87,6 @@ import com.bilispeed.app.ui.components.HomeIcon
 import com.bilispeed.app.ui.components.RefreshIcon
 import com.bilispeed.app.ui.components.SearchIcon
 import com.bilispeed.app.ui.components.SlidersIcon
-import com.bilispeed.app.ui.components.SmoothBottomSheet
 import com.bilispeed.app.ui.components.UserIcon
 import com.bilispeed.app.ui.theme.ActiveGreen
 import com.bilispeed.app.ui.theme.BiliCyan
@@ -434,9 +435,14 @@ fun BiliSpeedScreen(
                 )
             }
         }
-        // In-window SmoothBottomSheets: zero Dialog window flicker, full enter/exit physics & drag-to-dismiss
-        SmoothBottomSheet(
+        // Anchored Popover Panels ("指哪出哪"): zero full-screen sliding, zero first-frame jump
+        AnchoredPopPanel(
             visible = showSpeedSheet,
+            alignment = Alignment.BottomStart,
+            transformOrigin = TransformOrigin(0.14f, 1.0f),
+            enterDriftY = 8.dp,
+            maxWidth = 390.dp,
+            outerPadding = PaddingValues(start = 10.dp, end = 10.dp, top = 56.dp, bottom = 54.dp),
             onDismissRequest = { showSpeedSheet = false }
         ) {
             SpeedControlSheetContent(
@@ -452,8 +458,13 @@ fun BiliSpeedScreen(
             )
         }
 
-        SmoothBottomSheet(
+        AnchoredPopPanel(
             visible = showSettingsSheet,
+            alignment = Alignment.TopEnd,
+            transformOrigin = TransformOrigin(0.92f, 0.0f),
+            enterDriftY = (-8).dp,
+            maxWidth = 370.dp,
+            outerPadding = PaddingValues(start = 14.dp, end = 10.dp, top = 54.dp, bottom = 28.dp),
             onDismissRequest = { showSettingsSheet = false }
         ) {
             SettingsSheetContent(
