@@ -170,6 +170,9 @@ class MainActivity : ComponentActivity() {
                         webView.evaluateJavascript(SpeedScriptInjector.buildSetTimeScript(seconds), null)
                     },
                     onTogglePlay = {
+                        uiState = uiState.copy(
+                            mediaState = uiState.mediaState.copy(isPlaying = !uiState.mediaState.isPlaying)
+                        )
                         webView.evaluateJavascript(SpeedScriptInjector.buildTogglePlayScript(), null)
                     },
                     onExitFullscreen = {

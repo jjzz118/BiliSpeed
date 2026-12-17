@@ -252,8 +252,10 @@ object SpeedScriptInjector {
 
                     function findEpisodeNodes() {
                         var selectors = [
+                            '.bpx-player-ctrl-eplist-multi-menu-item',
                             '.bpx-player-ctrl-eplist-menu-item',
                             '.video-pod__list .video-pod__item',
+                            '.video-pod__list .simple-base-item',
                             '.multip .cur-list .list-box li',
                             '.video-episode-card',
                             '.ep-list-wrapper .ep-item'
@@ -277,33 +279,106 @@ object SpeedScriptInjector {
                             var limit = Math.min(ep.nodes.length, 300);
                             var parsed = [];
                             var anyActive = false;
+
+                            var currentBvMatch = /\/video\/(BV[0-9A-Za-z]+)/i.exec(location.pathname || '');
+                            var currentBv = currentBvMatch ? currentBvMatch[1].toLowerCase() : '';
+                            var pageTitleEl = document.querySelector('.video-title, h1.video-title');
+                            var pageTitle = ((pageTitleEl && pageTitleEl.textContent) || document.title || '')
+                                .replace(/_哔哩哔哩_bilibili/gi, '')
+                                .replace(/\s+/g, ' ')
+                                .trim();
+
+                            var distinctKeys = {};
+                            var distinctKeyCount = 0;
+
                             for (var i = 0; i < limit; i++) {
                                 var n = ep.nodes[i];
-                                var titleEl = n.querySelector('.title, .part, .ep-title, .video-episode-card__info-title') || n;
+                                var titleEl = n.querySelector('.title-txt, .title, .part, .ep-title, .video-episode-card__info-title') || n;
                                 var label = (titleEl.textContent || '').replace(/\s+/g, ' ').trim();
                                 var active = n.classList.contains('bpx-state-active') ||
+                                    n.classList.contains('bpx-state-multi-active-item') ||
                                     n.classList.contains('on') ||
                                     n.classList.contains('active') ||
                                     n.classList.contains('active-item') ||
+                                    n.classList.contains('is-active') ||
+                                    n.classList.contains('playing') ||
                                     n.getAttribute('data-active') === 'true' ||
-                                    !!n.querySelector('.active, .on, .playing-gif, .stat-playing, .bpx-state-active');
+                                    !!n.querySelector('.active, .on, .playing, .playing-gif, .stat-playing, .bpx-state-active, .bpx-state-multi-active-item, img[src*="playing"]');
+
+                                var dataKey = (n.getAttribute('data-key') || '').toLowerCase();
+                                var linkEl = n.tagName === 'A' ? n : n.querySelector('a[href]');
+                                var href = linkEl ? (linkEl.getAttribute('href') || '').toLowerCase() : '';
+                                var keyBv = '';
+                                if (dataKey.indexOf('bv') === 0) {
+                                    keyBv = dataKey;
+                                } else {
+                                    var hm = /(bv[0-9a-z]+)/i.exec(href);
+                                    if (hm) keyBv = hm[1].toLowerCase();
+                                }
+                                if (keyBv && !distinctKeys[keyBv]) {
+                                    distinctKeys[keyBv] = true;
+                                    distinctKeyCount++;
+                                }
+
                                 if (active) anyActive = true;
                                 if (label) {
                                     parsed.push({
                                         idx: i,
                                         label: label.replace(/\|\||::/g, '').slice(0, 48),
-                                        active: active
+                                        active: active,
+                                        keyBv: keyBv,
+                                        dataP: n.getAttribute('data-p') || ''
                                     });
                                 }
                             }
-                            // Fallback: detect active episode from URL ?p=N when Bilibili omits active class
-                            if (!anyActive && parsed.length > 1) {
-                                var pm = /[?&]p=(\d+)/i.exec(location.search || '');
-                                var pIdx = pm ? (parseInt(pm[1], 10) - 1) : 0;
-                                if (pIdx >= 0 && pIdx < parsed.length) {
-                                    parsed[pIdx].active = true;
+
+                            // Fallback 1: Match current BV in collection/合集 playlists where each episode has its own BV
+                            if (!anyActive && currentBv && distinctKeyCount > 1) {
+                                for (var k = 0; k < parsed.length; k++) {
+                                    if (parsed[k].keyBv === currentBv) {
+                                        parsed[k].active = true;
+                                        anyActive = true;
+                                        break;
+                                    }
                                 }
                             }
+
+                            // Fallback 2: Match URL ?p=N for multi-P videos
+                            if (!anyActive && parsed.length > 1) {
+                                var pm = /[?&]p=(\d+)/i.exec(location.search || '');
+                                if (pm) {
+                                    var pNum = pm[1];
+                                    var pIdx = parseInt(pNum, 10) - 1;
+                                    for (var q = 0; q < parsed.length; q++) {
+                                        if (parsed[q].dataP === pNum) {
+                                            parsed[q].active = true;
+                                            anyActive = true;
+                                            break;
+                                        }
+                                    }
+                                    if (!anyActive && pIdx >= 0 && pIdx < parsed.length) {
+                                        parsed[pIdx].active = true;
+                                        anyActive = true;
+                                    }
+                                }
+                            }
+
+                            // Fallback 3: Match current page video title against episode labels
+                            if (!anyActive && pageTitle.length >= 4) {
+                                for (var t = 0; t < parsed.length; t++) {
+                                    if (parsed[t].label === pageTitle ||
+                                        (parsed[t].label.length >= 6 && pageTitle.indexOf(parsed[t].label) !== -1)) {
+                                        parsed[t].active = true;
+                                        anyActive = true;
+                                        break;
+                                    }
+                                }
+                            }
+
+                            if (!anyActive && parsed.length > 0) {
+                                parsed[0].active = true;
+                            }
+
                             for (var m = 0; m < parsed.length; m++) {
                                 items.push(parsed[m].idx + '::' + parsed[m].label + '::' + (parsed[m].active ? '1' : '0'));
                             }

@@ -59,6 +59,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -157,7 +158,9 @@ fun CustomFullscreenPlayerOverlay(
     var seekDeltaPreview by remember { mutableDoubleStateOf(0.0) }
     var brightnessPreview by remember { mutableFloatStateOf(0.5f) }
     var volumePreview by remember { mutableFloatStateOf(0.5f) }
-    var doubleTapIndicator by remember { mutableStateOf<Boolean?>(null) } // true=play, false=pause
+    var doubleTapHudVisible by remember { mutableStateOf(false) }
+    var doubleTapHudTick by remember { mutableIntStateOf(0) }
+    var lastDoubleTapIsPlay by remember { mutableStateOf(true) } // true=resumed playing, false=paused
 
     // Slider local drag state so scrubbing feels instantaneous without jitter from 350ms JS bridge ticks
     var isScrubbingSlider by remember { mutableStateOf(false) }
@@ -277,11 +280,11 @@ fun CustomFullscreenPlayerOverlay(
         }
     }
 
-    // Auto-clear double-tap feedback badge
-    LaunchedEffect(doubleTapIndicator) {
-        if (doubleTapIndicator != null) {
-            delay(650)
-            doubleTapIndicator = null
+    // Auto-clear double-tap feedback badge without collapsing its content during fade-out
+    LaunchedEffect(doubleTapHudVisible, doubleTapHudTick) {
+        if (doubleTapHudVisible) {
+            delay(700)
+            doubleTapHudVisible = false
         }
     }
 
@@ -420,7 +423,9 @@ fun CustomFullscreenPlayerOverlay(
                                     pendingSingleTapJob?.cancel()
                                     pendingSingleTapJob = null
                                     lastTapTimeMs = 0L
-                                    doubleTapIndicator = !latestMedia.isPlaying
+                                    lastDoubleTapIsPlay = !latestMedia.isPlaying
+                                    doubleTapHudVisible = true
+                                    doubleTapHudTick++
                                     onTogglePlay()
                                 } else {
                                     lastTapTimeMs = now
@@ -469,7 +474,7 @@ fun CustomFullscreenPlayerOverlay(
 
         // 3. Center Gesture HUD (Seek / Brightness / Volume / Double-Tap Play-Pause)
         AnimatedVisibility(
-            visible = dragMode != DragGestureMode.NONE || doubleTapIndicator != null,
+            visible = dragMode != DragGestureMode.NONE || doubleTapHudVisible,
             enter = fadeIn(tween(120)) + scaleIn(initialScale = 0.92f),
             exit = fadeOut(tween(160)),
             modifier = Modifier.align(Alignment.Center)
@@ -479,8 +484,8 @@ fun CustomFullscreenPlayerOverlay(
                 color = Color(0xB811141C),
                 border = BorderStroke(1.dp, Color(0x28FFFFFF))
             ) {
-                when {
-                    dragMode == DragGestureMode.SEEK -> {
+                when (dragMode) {
+                    DragGestureMode.SEEK -> {
                         val sign = if (seekDeltaPreview >= 0) "+" else ""
                         Column(
                             modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
@@ -501,7 +506,7 @@ fun CustomFullscreenPlayerOverlay(
                             )
                         }
                     }
-                    dragMode == DragGestureMode.BRIGHTNESS -> {
+                    DragGestureMode.BRIGHTNESS -> {
                         MeterHudRow(
                             icon = { SunIcon(color = Color.White, size = 18.dp) },
                             label = "亮度",
@@ -509,7 +514,7 @@ fun CustomFullscreenPlayerOverlay(
                             accent = BiliPink
                         )
                     }
-                    dragMode == DragGestureMode.VOLUME -> {
+                    DragGestureMode.VOLUME -> {
                         MeterHudRow(
                             icon = { VolumeIcon(color = Color.White, size = 18.dp) },
                             label = "音量",
@@ -517,12 +522,12 @@ fun CustomFullscreenPlayerOverlay(
                             accent = BiliCyan
                         )
                     }
-                    doubleTapIndicator != null -> {
+                    DragGestureMode.NONE -> {
                         Box(
                             modifier = Modifier.padding(18.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            if (doubleTapIndicator == true) {
+                            if (lastDoubleTapIsPlay) {
                                 PlayIcon(color = Color.White, size = 28.dp)
                             } else {
                                 PauseIcon(color = Color.White, size = 28.dp)
@@ -1436,8 +1441,9 @@ private fun EpisodePickerModal(
     val initialIndex = (activeIdx - 2).coerceAtLeast(0)
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = initialIndex)
 
-    LaunchedEffect(activeIdx) {
+    LaunchedEffect(activeIdx, episodes.size) {
         if (activeIdx >= 0) {
+            withFrameNanos { }
             listState.scrollToItem((activeIdx - 2).coerceAtLeast(0))
         }
     }
@@ -1527,6 +1533,14 @@ private fun EpisodePickerModal(
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f)
                                 )
+                                if (ep.active) {
+                                    Text(
+                                        text = "播放中",
+                                        color = BiliPink,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
                             }
                         }
                     }
