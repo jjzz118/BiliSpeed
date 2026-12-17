@@ -4,7 +4,6 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.CubicBezierEasing
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -13,6 +12,7 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -33,12 +33,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
@@ -60,9 +62,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.text.font.FontWeight
@@ -157,6 +162,87 @@ fun CustomFullscreenPlayerOverlay(
     // Slider local drag state so scrubbing feels instantaneous without jitter from 350ms JS bridge ticks
     var isScrubbingSlider by remember { mutableStateOf(false) }
     var sliderDragSeconds by remember { mutableDoubleStateOf(0.0) }
+    var sliderDragStartSeconds by remember { mutableDoubleStateOf(0.0) }
+    var isSnappedToAnchor by remember { mutableStateOf(false) }
+
+    // Bilibili-native playback memory:
+    // Keeps an anchor dot right on the seekbar at your original spot (preserved across repeated backward scrubs),
+    // supports magnetic snap when dragging near the dot, and auto-clears once you return or play past it.
+    var anchorTime by remember { mutableStateOf<Double?>(null) }
+    var anchorSetAtMs by remember { mutableLongStateOf(0L) }
+    var anchorBannerVisible by remember { mutableStateOf(false) }
+    var anchorBannerTick by remember { mutableIntStateOf(0) }
+
+    // Reset anchor when switching to a different video or episode
+    LaunchedEffect(title) {
+        anchorTime = null
+        anchorBannerVisible = false
+        isSnappedToAnchor = false
+    }
+
+    // Auto-clear anchor dot once normal playback catches back up to the remembered position
+    LaunchedEffect(mediaState.currentTime) {
+        val anchor = anchorTime
+        if (anchor != null &&
+            !isScrubbingSlider &&
+            dragMode != DragGestureMode.SEEK &&
+            System.currentTimeMillis() - anchorSetAtMs > 4_000L &&
+            abs(mediaState.currentTime - anchor) <= 2.5
+        ) {
+            anchorTime = null
+            anchorBannerVisible = false
+        }
+    }
+
+    // Auto-hide the bottom-left floating banner after 7s when controls are hidden
+    // (the dot on the seekbar & strip above the seekbar remain available whenever controls are shown)
+    LaunchedEffect(anchorBannerVisible, anchorBannerTick) {
+        if (anchorBannerVisible) {
+            delay(7000)
+            anchorBannerVisible = false
+        }
+    }
+
+    fun seekWithMemory(fromSec: Double, toSec: Double) {
+        val delta = toSec - fromSec
+        val existing = anchorTime
+        when {
+            // Seeking backward >= 10s: preserve the furthest pre-seek point so repeated backward scrubs never lose it
+            delta <= -10.0 && fromSec > 3.0 -> {
+                anchorTime = if (existing != null) maxOf(existing, fromSec) else fromSec
+                anchorSetAtMs = System.currentTimeMillis()
+                anchorBannerVisible = true
+                anchorBannerTick++
+            }
+            // Seeking forward back to (or past) the remembered anchor: mission accomplished, clear dot
+            existing != null && toSec >= existing - 6.0 -> {
+                anchorTime = null
+                anchorBannerVisible = false
+            }
+            // Accidental forward skip >= 15s when no anchor exists: also leave an anchor behind
+            delta >= 15.0 && existing == null && fromSec > 3.0 -> {
+                anchorTime = fromSec
+                anchorSetAtMs = System.currentTimeMillis()
+                anchorBannerVisible = true
+                anchorBannerTick++
+            }
+        }
+        onSeekTo(toSec)
+    }
+
+    fun jumpBackToAnchor() {
+        val target = anchorTime ?: return
+        anchorTime = null
+        anchorBannerVisible = false
+        isSnappedToAnchor = false
+        onSeekTo(target)
+    }
+
+    fun clearAnchor() {
+        anchorTime = null
+        anchorBannerVisible = false
+        isSnappedToAnchor = false
+    }
 
     // Keep fresh references inside pointerInput
     val latestMedia by rememberUpdatedState(mediaState)
@@ -318,7 +404,7 @@ fun CustomFullscreenPlayerOverlay(
                             isLongPressBoosting = false
                             onLongPressBoostChange(false)
                         } else if (currentMode == DragGestureMode.SEEK) {
-                            onSeekTo(seekPreviewTime)
+                            seekWithMemory(startVideoTime, seekPreviewTime)
                             dragMode = DragGestureMode.NONE
                         } else if (currentMode != DragGestureMode.NONE) {
                             dragMode = DragGestureMode.NONE
@@ -444,6 +530,31 @@ fun CustomFullscreenPlayerOverlay(
                         }
                     }
                 }
+            }
+        }
+
+        // 3b. Bilibili-native bottom-left floating anchor toast (never overlaps bottom-center subtitles)
+        val floatingAnchor = anchorTime
+        AnimatedVisibility(
+            visible = floatingAnchor != null && anchorBannerVisible && !barsVisible && !isLocked && activeModal == FullscreenModal.NONE,
+            enter = fadeIn(tween(180, easing = FsEaseOut)) + scaleIn(
+                initialScale = 0.94f,
+                transformOrigin = TransformOrigin(0f, 1f),
+                animationSpec = tween(190, easing = FsEaseOut)
+            ),
+            exit = fadeOut(tween(160, easing = FsEaseIn)),
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .displayCutoutPadding()
+                .padding(start = 20.dp, bottom = 22.dp)
+        ) {
+            if (floatingAnchor != null) {
+                BiliAnchorReturnStrip(
+                    anchorSeconds = floatingAnchor,
+                    snapped = false,
+                    onJump = { jumpBackToAnchor() },
+                    onDismiss = { clearAnchor() }
+                )
             }
         }
 
@@ -581,10 +692,29 @@ fun CustomFullscreenPlayerOverlay(
                     .padding(horizontal = 20.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                // Seekbar row
+                // Bilibili-native anchor strip right above the left side of the seekbar
+                val currentAnchor = anchorTime
+                if (currentAnchor != null) {
+                    BiliAnchorReturnStrip(
+                        anchorSeconds = currentAnchor,
+                        snapped = isSnappedToAnchor,
+                        onJump = {
+                            interactionTick++
+                            jumpBackToAnchor()
+                        },
+                        onDismiss = {
+                            interactionTick++
+                            clearAnchor()
+                        }
+                    )
+                }
+
+                // Bilibili-native custom seekbar with buffered progress, visible anchor dot & magnetic snap
                 val duration = mediaState.duration.coerceAtLeast(1.0)
                 val displayTime = if (isScrubbingSlider) sliderDragSeconds else mediaState.currentTime.coerceIn(0.0, duration)
                 val sliderFraction = (displayTime / duration).toFloat().coerceIn(0f, 1f)
+                val bufferedFraction = (mediaState.bufferedEnd / duration).toFloat().coerceIn(0f, 1f)
+                val anchorFraction = anchorTime?.let { (it / duration).toFloat().coerceIn(0f, 1f) }
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -593,30 +723,38 @@ fun CustomFullscreenPlayerOverlay(
                 ) {
                     Text(
                         text = formatTime(displayTime),
-                        color = Color.White,
+                        color = if (isSnappedToAnchor) BiliCyan else Color.White,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Medium
                     )
-                    Slider(
-                        value = sliderFraction,
-                        onValueChange = { frac ->
+                    BiliNativeSeekBar(
+                        progress = sliderFraction,
+                        buffered = bufferedFraction,
+                        anchorFraction = anchorFraction,
+                        isDragging = isScrubbingSlider,
+                        isSnappedToAnchor = isSnappedToAnchor,
+                        onScrubStart = { frac, snapped ->
+                            sliderDragStartSeconds = mediaState.currentTime
                             isScrubbingSlider = true
-                            sliderDragSeconds = frac * duration
+                            isSnappedToAnchor = snapped
+                            sliderDragSeconds = if (snapped && anchorTime != null) anchorTime!! else frac * duration
                             interactionTick++
                         },
-                        onValueChangeFinished = {
-                            onSeekTo(sliderDragSeconds)
+                        onScrubMove = { frac, snapped ->
+                            isSnappedToAnchor = snapped
+                            sliderDragSeconds = if (snapped && anchorTime != null) anchorTime!! else frac * duration
+                            interactionTick++
+                        },
+                        onScrubEnd = { frac, snapped ->
+                            val targetSec = if (snapped && anchorTime != null) anchorTime!! else frac * duration
+                            seekWithMemory(sliderDragStartSeconds, targetSec)
                             isScrubbingSlider = false
+                            isSnappedToAnchor = false
                             interactionTick++
                         },
-                        colors = SliderDefaults.colors(
-                            thumbColor = BiliPink,
-                            activeTrackColor = BiliPink,
-                            inactiveTrackColor = Color(0x4DFFFFFF)
-                        ),
                         modifier = Modifier
                             .weight(1f)
-                            .height(26.dp)
+                            .height(28.dp)
                     )
                     Text(
                         text = formatTime(mediaState.duration),
@@ -724,7 +862,7 @@ fun CustomFullscreenPlayerOverlay(
                             ) {
                                 BoltIcon(color = Color.White, size = 12.dp)
                                 Text(
-                                    text = formatSpeed(targetSpeed),
+                                    text = formatSpeed(if (mediaState.hasVideo) mediaState.actualSpeed else targetSpeed),
                                     color = Color.White,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold
@@ -1294,6 +1432,16 @@ private fun EpisodePickerModal(
     onSelect: (Int) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val activeIdx = remember(episodes) { episodes.indexOfFirst { it.active } }
+    val initialIndex = (activeIdx - 2).coerceAtLeast(0)
+    val listState = rememberLazyListState(initialFirstVisibleItemIndex = initialIndex)
+
+    LaunchedEffect(activeIdx) {
+        if (activeIdx >= 0) {
+            listState.scrollToItem((activeIdx - 2).coerceAtLeast(0))
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -1321,47 +1469,65 @@ private fun EpisodePickerModal(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .verticalScroll(rememberScrollState())
                     .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text(
-                    text = "选集 (${episodes.size})",
-                    color = Color.White,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(bottom = 4.dp)
-                )
-                episodes.forEach { ep ->
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = if (ep.active) BiliPink.copy(alpha = 0.25f) else Color(0x18FFFFFF),
-                        border = if (ep.active) BorderStroke(1.dp, BiliPink) else null,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable { onSelect(ep.index) }
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "选集 (${episodes.size})",
+                        color = Color.White,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    if (activeIdx >= 0) {
+                        Text(
+                            text = "当前 P${activeIdx + 1}",
+                            color = BiliPink,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(episodes, key = { it.index }) { ep ->
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (ep.active) BiliPink.copy(alpha = 0.25f) else Color(0x18FFFFFF),
+                            border = if (ep.active) BorderStroke(1.dp, BiliPink) else null,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { onSelect(ep.index) }
                         ) {
-                            Text(
-                                text = "P${ep.index + 1}",
-                                color = if (ep.active) BiliPink else Color.White.copy(alpha = 0.6f),
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = ep.label,
-                                color = if (ep.active) BiliPink else Color.White,
-                                fontSize = 13.sp,
-                                fontWeight = if (ep.active) FontWeight.Bold else FontWeight.Normal,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "P${ep.index + 1}",
+                                    color = if (ep.active) BiliPink else Color.White.copy(alpha = 0.6f),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = ep.label,
+                                    color = if (ep.active) BiliPink else Color.White,
+                                    fontSize = 13.sp,
+                                    fontWeight = if (ep.active) FontWeight.Bold else FontWeight.Normal,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
                         }
                     }
                 }
@@ -1846,17 +2012,208 @@ private fun PlayerTopPill(
 }
 
 @Composable
+private fun BiliAnchorReturnStrip(
+    anchorSeconds: Double,
+    snapped: Boolean,
+    onJump: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = Color(0xCC151822),
+        border = BorderStroke(
+            1.dp,
+            if (snapped) BiliCyan.copy(alpha = 0.8f) else Color(0x28FFFFFF)
+        )
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(topStart = 8.dp, bottomStart = 8.dp))
+                    .clickable(onClick = onDismiss)
+                    .padding(start = 10.dp, end = 8.dp, top = 5.dp, bottom = 5.dp)
+            ) {
+                Text(
+                    text = "×",
+                    color = Color.White.copy(alpha = 0.72f),
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .width(1.dp)
+                    .height(12.dp)
+                    .background(Color(0x2EFFFFFF))
+            )
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(topEnd = 8.dp, bottomEnd = 8.dp))
+                    .clickable(onClick = onJump)
+                    .padding(start = 9.dp, end = 11.dp, top = 5.dp, bottom = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = if (snapped) {
+                        "已吸附至上次观看 ${formatTime(anchorSeconds)}"
+                    } else {
+                        "上次看到 ${formatTime(anchorSeconds)}"
+                    },
+                    color = if (snapped) BiliCyan else Color.White.copy(alpha = 0.92f),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium
+                )
+                if (!snapped) {
+                    Text(
+                        text = "跳转",
+                        color = BiliPink,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BiliNativeSeekBar(
+    progress: Float,
+    buffered: Float,
+    anchorFraction: Float?,
+    isDragging: Boolean,
+    isSnappedToAnchor: Boolean,
+    onScrubStart: (fraction: Float, snapped: Boolean) -> Unit,
+    onScrubMove: (fraction: Float, snapped: Boolean) -> Unit,
+    onScrubEnd: (fraction: Float, snapped: Boolean) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val latestAnchor by rememberUpdatedState(anchorFraction)
+
+    fun resolveFraction(x: Float, widthPx: Float, hPadPx: Float): Pair<Float, Boolean> {
+        val span = (widthPx - hPadPx * 2f).coerceAtLeast(1f)
+        val raw = ((x - hPadPx) / span).coerceIn(0f, 1f)
+        val anchor = latestAnchor
+        return if (anchor != null && abs(raw - anchor) <= 0.024f) {
+            anchor to true
+        } else {
+            raw to false
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .pointerInput(Unit) {
+                val hPadPx = 8.dp.toPx()
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    down.consume()
+                    val w = size.width.coerceAtLeast(1).toFloat()
+                    var last = resolveFraction(down.position.x, w, hPadPx)
+                    onScrubStart(last.first, last.second)
+
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull() ?: break
+                        if (!change.pressed) {
+                            change.consume()
+                            break
+                        }
+                        change.consume()
+                        last = resolveFraction(change.position.x, w, hPadPx)
+                        onScrubMove(last.first, last.second)
+                    }
+                    onScrubEnd(last.first, last.second)
+                }
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val centerY = size.height / 2f
+            val hPad = 8.dp.toPx()
+            val startX = hPad
+            val endX = (size.width - hPad).coerceAtLeast(startX + 1f)
+            val span = endX - startX
+            val trackH = if (isDragging) 4.5.dp.toPx() else 3.dp.toPx()
+
+            // Base track
+            drawLine(
+                color = Color(0x45FFFFFF),
+                start = Offset(startX, centerY),
+                end = Offset(endX, centerY),
+                strokeWidth = trackH,
+                cap = StrokeCap.Round
+            )
+
+            // Buffered track
+            val bufX = startX + span * buffered.coerceIn(0f, 1f)
+            if (bufX > startX) {
+                drawLine(
+                    color = Color(0x70FFFFFF),
+                    start = Offset(startX, centerY),
+                    end = Offset(bufX, centerY),
+                    strokeWidth = trackH,
+                    cap = StrokeCap.Round
+                )
+            }
+
+            // Played progress track
+            val progX = startX + span * progress.coerceIn(0f, 1f)
+            if (progX > startX) {
+                drawLine(
+                    color = BiliPink,
+                    start = Offset(startX, centerY),
+                    end = Offset(progX, centerY),
+                    strokeWidth = trackH,
+                    cap = StrokeCap.Round
+                )
+            }
+
+            // Bilibili-native anchor dot marking previous watch position
+            if (anchorFraction != null) {
+                val anchorX = startX + span * anchorFraction.coerceIn(0f, 1f)
+                drawCircle(
+                    color = if (isSnappedToAnchor) BiliCyan.copy(alpha = 0.42f) else Color.White.copy(alpha = 0.34f),
+                    radius = if (isSnappedToAnchor) 7.5.dp.toPx() else 6.dp.toPx(),
+                    center = Offset(anchorX, centerY)
+                )
+                drawCircle(
+                    color = if (isSnappedToAnchor) BiliCyan else Color.White,
+                    radius = if (isSnappedToAnchor) 4.5.dp.toPx() else 3.5.dp.toPx(),
+                    center = Offset(anchorX, centerY)
+                )
+            }
+
+            // Thumb
+            val thumbR = if (isDragging) 7.5.dp.toPx() else 5.5.dp.toPx()
+            drawCircle(
+                color = Color.White,
+                radius = thumbR,
+                center = Offset(progX, centerY)
+            )
+            drawCircle(
+                color = if (isSnappedToAnchor) BiliCyan else BiliPink,
+                radius = thumbR,
+                center = Offset(progX, centerY),
+                style = Stroke(width = 2.dp.toPx())
+            )
+        }
+    }
+}
+
+@Composable
 private fun MeterHudRow(
     icon: @Composable () -> Unit,
     label: String,
     fraction: Float,
     accent: Color
 ) {
-    val animated by animateFloatAsState(
-        targetValue = fraction.coerceIn(0f, 1f),
-        animationSpec = tween(90),
-        label = "meterFrac"
-    )
+    // Direct 1:1 finger-tracking bar (zero restarting-tween choppiness during 120Hz vertical drag)
+    val clamped = fraction.coerceIn(0f, 1f)
     Row(
         modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1864,20 +2221,27 @@ private fun MeterHudRow(
     ) {
         icon()
         Text(text = label, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-        LinearProgressIndicator(
-            progress = { animated },
+        Box(
             modifier = Modifier
-                .width(108.dp)
-                .height(5.dp)
-                .clip(RoundedCornerShape(3.dp)),
-            color = accent,
-            trackColor = Color(0x38FFFFFF)
-        )
+                .width(116.dp)
+                .height(6.dp)
+                .clip(RoundedCornerShape(3.dp))
+                .background(Color(0x38FFFFFF))
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .fillMaxWidth(clamped)
+                    .clip(RoundedCornerShape(3.dp))
+                    .background(accent)
+            )
+        }
         Text(
-            text = "${(animated * 100).roundToInt()}%",
+            text = "${(clamped * 100).roundToInt()}%",
             color = Color.White.copy(alpha = 0.9f),
             fontSize = 12.sp,
-            fontWeight = FontWeight.SemiBold
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.widthIn(min = 34.dp)
         )
     }
 }

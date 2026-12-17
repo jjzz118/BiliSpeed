@@ -45,6 +45,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import java.io.File
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 class MainActivity : ComponentActivity() {
 
@@ -57,6 +59,11 @@ class MainActivity : ComponentActivity() {
     private var pendingInstallApk: File? = null
     private var pendingInstallRelease: ReleaseInfo? = null
     private var awaitingInstallPermission = false
+    private var lastAppliedBrightness = -1f
+    private var lastBrightnessApplyMs = 0L
+    private var cachedAudioManager: AudioManager? = null
+    private var cachedMaxMusicVolume = -1
+    private var lastAppliedVolumeStep = -1
 
     private var uiState by mutableStateOf(PlayerUiState())
 
@@ -476,6 +483,8 @@ class MainActivity : ComponentActivity() {
         )
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         // Restore system brightness management when leaving fullscreen player
+        lastAppliedBrightness = -1f
+        lastAppliedVolumeStep = -1
         window.attributes = window.attributes.apply {
             screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
         }
@@ -496,22 +505,49 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun applyScreenBrightness(fraction: Float) {
+        val clamped = fraction.coerceIn(0.02f, 1.0f)
+        val now = android.os.SystemClock.uptimeMillis()
+        val isBoundary = clamped <= 0.025f || clamped >= 0.995f
+        if (!isBoundary &&
+            lastAppliedBrightness >= 0f &&
+            (abs(clamped - lastAppliedBrightness) < 0.015f || now - lastBrightnessApplyMs < 24L)
+        ) {
+            return
+        }
+        lastAppliedBrightness = clamped
+        lastBrightnessApplyMs = now
         val lp = window.attributes
-        lp.screenBrightness = fraction.coerceIn(0.02f, 1.0f)
+        lp.screenBrightness = clamped
         window.attributes = lp
     }
 
+    private fun getMusicAudioManager(): AudioManager? {
+        if (cachedAudioManager == null) {
+            cachedAudioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        }
+        return cachedAudioManager
+    }
+
     private fun readCurrentMediaVolume(): Float {
-        val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return 0.5f
-        val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+        val am = getMusicAudioManager() ?: return 0.5f
+        if (cachedMaxMusicVolume <= 0) {
+            cachedMaxMusicVolume = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+        }
         val cur = am.getStreamVolume(AudioManager.STREAM_MUSIC)
-        return (cur.toFloat() / max.toFloat()).coerceIn(0f, 1f)
+        lastAppliedVolumeStep = cur
+        return (cur.toFloat() / cachedMaxMusicVolume.toFloat()).coerceIn(0f, 1f)
     }
 
     private fun applyMediaVolume(fraction: Float) {
-        val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
-        val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
-        val target = (fraction.coerceIn(0f, 1f) * max).toInt()
+        val am = getMusicAudioManager() ?: return
+        if (cachedMaxMusicVolume <= 0) {
+            cachedMaxMusicVolume = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+        }
+        val target = (fraction.coerceIn(0f, 1f) * cachedMaxMusicVolume)
+            .roundToInt()
+            .coerceIn(0, cachedMaxMusicVolume)
+        if (target == lastAppliedVolumeStep) return
+        lastAppliedVolumeStep = target
         am.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
     }
 

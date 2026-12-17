@@ -96,9 +96,12 @@ object SpeedScriptInjector {
                             for (var i = 0; i < list.length; i++) {
                                 out.push(list[i]);
                             }
-                            var all = root.querySelectorAll ? root.querySelectorAll('*') : [];
-                            for (var j = 0; j < all.length; j++) {
-                                var el = all[j];
+                            // Only inspect shadowRoots on player hosts instead of scanning all 6000+ page DOM nodes
+                            var hosts = root.querySelectorAll
+                                ? root.querySelectorAll('.bpx-player-container, #bilibili-player, bwp-video, [id*="player"]')
+                                : [];
+                            for (var j = 0; j < hosts.length; j++) {
+                                var el = hosts[j];
                                 if (el && el.shadowRoot) {
                                     collectMedia(el.shadowRoot, out);
                                 }
@@ -271,7 +274,9 @@ object SpeedScriptInjector {
                             var nextBtn = document.querySelector('.bpx-player-ctrl-next');
                             if (nextBtn) hasNext = true;
                             var ep = findEpisodeNodes();
-                            var limit = Math.min(ep.nodes.length, 80);
+                            var limit = Math.min(ep.nodes.length, 300);
+                            var parsed = [];
+                            var anyActive = false;
                             for (var i = 0; i < limit; i++) {
                                 var n = ep.nodes[i];
                                 var titleEl = n.querySelector('.title, .part, .ep-title, .video-episode-card__info-title') || n;
@@ -279,11 +284,28 @@ object SpeedScriptInjector {
                                 var active = n.classList.contains('bpx-state-active') ||
                                     n.classList.contains('on') ||
                                     n.classList.contains('active') ||
+                                    n.classList.contains('active-item') ||
                                     n.getAttribute('data-active') === 'true' ||
-                                    !!n.querySelector('.active, .playing-gif, .stat-playing');
+                                    !!n.querySelector('.active, .on, .playing-gif, .stat-playing, .bpx-state-active');
+                                if (active) anyActive = true;
                                 if (label) {
-                                    items.push(i + '::' + label.replace(/\|\||::/g, '').slice(0, 48) + '::' + (active ? '1' : '0'));
+                                    parsed.push({
+                                        idx: i,
+                                        label: label.replace(/\|\||::/g, '').slice(0, 48),
+                                        active: active
+                                    });
                                 }
+                            }
+                            // Fallback: detect active episode from URL ?p=N when Bilibili omits active class
+                            if (!anyActive && parsed.length > 1) {
+                                var pm = /[?&]p=(\d+)/i.exec(location.search || '');
+                                var pIdx = pm ? (parseInt(pm[1], 10) - 1) : 0;
+                                if (pIdx >= 0 && pIdx < parsed.length) {
+                                    parsed[pIdx].active = true;
+                                }
+                            }
+                            for (var m = 0; m < parsed.length; m++) {
+                                items.push(parsed[m].idx + '::' + parsed[m].label + '::' + (parsed[m].active ? '1' : '0'));
                             }
                             if (items.length > 1) hasNext = true;
                         } catch (_) {}
@@ -292,9 +314,15 @@ object SpeedScriptInjector {
 
                     function applyPitch(media, preserve) {
                         try {
-                            if ('preservesPitch' in media) media.preservesPitch = preserve;
-                            if ('webkitPreservesPitch' in media) media.webkitPreservesPitch = preserve;
-                            if ('mozPreservesPitch' in media) media.mozPreservesPitch = preserve;
+                            if ('preservesPitch' in media && media.preservesPitch !== preserve) {
+                                media.preservesPitch = preserve;
+                            }
+                            if ('webkitPreservesPitch' in media && media.webkitPreservesPitch !== preserve) {
+                                media.webkitPreservesPitch = preserve;
+                            }
+                            if ('mozPreservesPitch' in media && media.mozPreservesPitch !== preserve) {
+                                media.mozPreservesPitch = preserve;
+                            }
                         } catch (_) {}
                     }
 
@@ -306,6 +334,11 @@ object SpeedScriptInjector {
                         if (force || cfg.lock || window.__biliSpeedBoosting) {
                             if (Math.abs(media.playbackRate - target) > 0.01) {
                                 try {
+                                    // Sync Bilibili's internal player clock when within native 2.0x range so DASH buffering scales cleanly
+                                    if (target <= 2.0 && window.player && typeof window.player.setPlaybackRate === 'function' && window.__biliSpeedLastApiRate !== target) {
+                                        window.__biliSpeedLastApiRate = target;
+                                        window.player.setPlaybackRate(target);
+                                    }
                                     media.defaultPlaybackRate = target;
                                     media.playbackRate = target;
                                 } catch (_) {}
@@ -380,10 +413,12 @@ object SpeedScriptInjector {
                         if (!root) return;
                         out.push(root);
                         try {
-                            var all = root.querySelectorAll ? root.querySelectorAll('*') : [];
-                            for (var i = 0; i < all.length; i++) {
-                                if (all[i] && all[i].shadowRoot) {
-                                    collectAllRoots(all[i].shadowRoot, out);
+                            var hosts = root.querySelectorAll
+                                ? root.querySelectorAll('.bpx-player-container, #bilibili-player, bwp-video')
+                                : [];
+                            for (var i = 0; i < hosts.length; i++) {
+                                if (hosts[i] && hosts[i].shadowRoot) {
+                                    collectAllRoots(hosts[i].shadowRoot, out);
                                 }
                             }
                         } catch (_) {}
@@ -1160,7 +1195,11 @@ object SpeedScriptInjector {
                             bindMedia(list[i]);
                             enforceOnMedia(list[i], force);
                         }
-                        applyBaseStyles();
+                        var now = Date.now();
+                        if (force || !window.__biliSpeedLastStyleSync || (now - window.__biliSpeedLastStyleSync >= 850)) {
+                            window.__biliSpeedLastStyleSync = now;
+                            applyBaseStyles();
+                        }
                         reportState();
                     };
 
@@ -1184,7 +1223,7 @@ object SpeedScriptInjector {
                                     if (window.__biliSpeedApply) {
                                         window.__biliSpeedApply(false);
                                     }
-                                }, 350);
+                                }, 600);
                             });
                             observer.observe(document.documentElement, { childList: true, subtree: true });
                         }
