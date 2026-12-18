@@ -63,6 +63,10 @@ class MainActivity : ComponentActivity() {
     private var customViewCallback: WebChromeClient.CustomViewCallback? = null
     private var lastHandledClipboardUrl: String? = null
     private var lastResumedVideoKey: String? = null
+    private var lastCommittedDuration = 0.0
+    private var lastCommittedTime = 0.0
+    private var pendingSwitchKey: String? = null
+    private var pendingSwitchSinceMs = 0L
     private var lastSavedHistoryMs = 0L
     private var resumePromptHideJob: Job? = null
     private var updateDownloadJob: Job? = null
@@ -926,14 +930,55 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleLocalPlaybackMemory(state: MediaPlaybackState) {
-        if (!uiState.rememberPlaybackProgress || !state.hasVideo || state.duration < PlaybackHistoryStore.MIN_DURATION_SEC) {
+        if (!state.hasVideo) {
+            // Reset resume key when leaving video pages so re-opening the same video resumes properly
+            lastResumedVideoKey = null
+            lastCommittedDuration = 0.0
+            lastCommittedTime = 0.0
+            pendingSwitchKey = null
+            pendingSwitchSinceMs = 0L
+            if (uiState.resumePromptSec != null) {
+                resumePromptHideJob?.cancel()
+                uiState = uiState.copy(resumePromptSec = null)
+            }
+            return
+        }
+        if (!uiState.rememberPlaybackProgress || state.duration < PlaybackHistoryStore.MIN_DURATION_SEC) {
             return
         }
         val activeUrl = webView.url ?: uiState.currentUrl
         val videoKey = PlaybackHistoryStore.extractVideoKey(activeUrl) ?: return
+        val now = android.os.SystemClock.uptimeMillis()
 
         if (videoKey != lastResumedVideoKey) {
+            if (uiState.resumePromptSec != null) {
+                resumePromptHideJob?.cancel()
+                uiState = uiState.copy(resumePromptSec = null)
+            }
+            // Guard against SPA transition window where webView.url already points to Video B
+            // while <video> is still reporting Video A's old currentTime & duration.
+            val looksLikePreviousVideo = lastResumedVideoKey != null &&
+                state.currentTime >= 8.0 &&
+                lastCommittedDuration > 0.0 &&
+                abs(state.duration - lastCommittedDuration) < 1.0 &&
+                abs(state.currentTime - lastCommittedTime) < 3.0
+
+            if (looksLikePreviousVideo) {
+                if (pendingSwitchKey != videoKey) {
+                    pendingSwitchKey = videoKey
+                    pendingSwitchSinceMs = now
+                }
+                if (now - pendingSwitchSinceMs < 2_500L) {
+                    return
+                }
+            }
+
+            pendingSwitchKey = null
+            pendingSwitchSinceMs = 0L
             lastResumedVideoKey = videoKey
+            lastCommittedDuration = state.duration
+            lastCommittedTime = state.currentTime
+
             val saved = historyStore.getRecord(videoKey)
             if (saved != null &&
                 saved.positionSec >= 12.0 &&
@@ -951,7 +996,8 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        val now = android.os.SystemClock.uptimeMillis()
+        lastCommittedDuration = state.duration
+        lastCommittedTime = state.currentTime
         if (state.isEnded || now - lastSavedHistoryMs >= 4_000L) {
             lastSavedHistoryMs = now
             historyStore.saveProgress(videoKey, state.currentTime, state.duration)

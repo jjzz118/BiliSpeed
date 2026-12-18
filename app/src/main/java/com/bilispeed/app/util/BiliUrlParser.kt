@@ -17,6 +17,10 @@ object BiliUrlParser {
     private val BV_REGEX = Regex("""\b(BV[0-9A-Za-z]{10})\b""")
     private val AV_REGEX = Regex("""\b(av\d{4,12})\b""", RegexOption.IGNORE_CASE)
     private val BANGUMI_REGEX = Regex("""\b((?:ep|ss)\d{3,10})\b""", RegexOption.IGNORE_CASE)
+    private val BARE_DOMAIN_REGEX = Regex(
+        """^(?:www\.[a-z0-9-]+(?:\.[a-z0-9-]+)+|[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|cn|net|org|tv|io|me|cc|co|app|dev|edu|gov|gg|xyz|top|vip|hk|tw|jp|uk|de|fr|us|ai|info|biz|site|online|store|live|pro|im|so))(?::\d{1,5})?(?:/.*)?$""",
+        RegexOption.IGNORE_CASE
+    )
 
     fun homeUrl(desktopMode: Boolean): String =
         if (desktopMode) DESKTOP_HOME else MOBILE_HOME
@@ -78,7 +82,7 @@ object BiliUrlParser {
             return trimmed
         }
 
-        if (trimmed.contains('.') && !trimmed.contains(' ')) {
+        if (!trimmed.contains(' ') && BARE_DOMAIN_REGEX.matches(trimmed)) {
             return "https://$trimmed"
         }
 

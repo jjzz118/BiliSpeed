@@ -206,14 +206,16 @@ object SpeedScriptInjector {
                         var currentLabel = '';
                         var items = [];
                         try {
+                            var urlKey = location.pathname + location.search;
                             var btn = document.querySelector('.bpx-player-ctrl-subtitle');
                             if (btn) {
                                 hasSub = true;
                             }
                             var nodes = document.querySelectorAll('.bpx-player-ctrl-subtitle-language-item');
-                            if (hasSub && nodes.length === 0 && btn && !window.__biliSpeedSubProbed) {
-                                window.__biliSpeedSubProbed = true;
+                            if (hasSub && nodes.length === 0 && btn && window.__biliSpeedSubProbedUrl !== urlKey) {
+                                window.__biliSpeedSubProbedUrl = urlKey;
                                 btn.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }));
+                                nodes = document.querySelectorAll('.bpx-player-ctrl-subtitle-language-item');
                             }
                             var closeBtn = document.querySelector('.bpx-player-ctrl-subtitle-close-switch');
                             var closedByBili = !!(closeBtn && closeBtn.classList.contains('bpx-state-active'));
@@ -406,11 +408,16 @@ object SpeedScriptInjector {
                         if (!cfg || !media) return;
                         applyPitch(media, cfg.preservePitch);
                         var target = getActiveTargetSpeed();
+                        var curUrlKey = location.pathname + location.search;
+                        if (window.__biliSpeedLastRateUrl !== curUrlKey) {
+                            window.__biliSpeedLastRateUrl = curUrlKey;
+                            window.__biliSpeedLastApiRate = null;
+                        }
                         if (force || cfg.lock || window.__biliSpeedBoosting) {
                             if (Math.abs(media.playbackRate - target) > 0.01) {
                                 try {
                                     // Sync Bilibili's internal player clock when within native 2.0x range so DASH buffering scales cleanly
-                                    if (target <= 2.0 && window.player && typeof window.player.setPlaybackRate === 'function' && window.__biliSpeedLastApiRate !== target) {
+                                    if (target <= 2.0 && window.player && typeof window.player.setPlaybackRate === 'function' && (force || window.__biliSpeedLastApiRate !== target)) {
                                         window.__biliSpeedLastApiRate = target;
                                         window.player.setPlaybackRate(target);
                                     }
@@ -637,10 +644,11 @@ object SpeedScriptInjector {
 
                     function syncNativeDanmakuBlockButtons(cfg) {
                         try {
+                            var urlKey = location.pathname + location.search;
                             var settingTrigger = document.querySelector('.bpx-player-dm-setting');
                             var buttons = document.querySelectorAll('.bpx-player-block-filter-type');
-                            if (settingTrigger && buttons.length === 0 && !window.__biliSpeedDmSettingProbed) {
-                                window.__biliSpeedDmSettingProbed = true;
+                            if (settingTrigger && buttons.length === 0 && window.__biliSpeedDmSettingProbedUrl !== urlKey) {
+                                window.__biliSpeedDmSettingProbedUrl = urlKey;
                                 settingTrigger.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }));
                                 buttons = document.querySelectorAll('.bpx-player-block-filter-type');
                             }
@@ -1210,7 +1218,7 @@ object SpeedScriptInjector {
                         collectMedia(document, list);
                         for (var i = 0; i < list.length; i++) {
                             var m = list[i];
-                            if (m.tagName !== 'VIDEO') continue;
+                            if (!isVideoElement(m)) continue;
                             var rect = m.getBoundingClientRect();
                             if (rect.width > 80 && rect.height > 60 &&
                                 clientX >= rect.left && clientX <= rect.right &&
@@ -1257,12 +1265,13 @@ object SpeedScriptInjector {
                         function setBoostTouchBlocker(active) {
                             if (active === boostBlockerActive) return;
                             boostBlockerActive = active;
+                            // Attach on window (capture) so preventDefault() ALWAYS runs BEFORE document passive touchend!
                             if (active) {
-                                document.addEventListener('touchmove', blockTouchWhileBoosting, { capture: true, passive: false });
-                                document.addEventListener('touchend', blockTouchWhileBoosting, { capture: true, passive: false });
+                                window.addEventListener('touchmove', blockTouchWhileBoosting, { capture: true, passive: false });
+                                window.addEventListener('touchend', blockTouchWhileBoosting, { capture: true, passive: false });
                             } else {
-                                document.removeEventListener('touchmove', blockTouchWhileBoosting, true);
-                                document.removeEventListener('touchend', blockTouchWhileBoosting, true);
+                                window.removeEventListener('touchmove', blockTouchWhileBoosting, true);
+                                window.removeEventListener('touchend', blockTouchWhileBoosting, true);
                             }
                         }
 
@@ -1620,11 +1629,11 @@ object SpeedScriptInjector {
                 if (window.__biliSpeedCollectMedia) {
                     window.__biliSpeedCollectMedia(document, list);
                 } else {
-                    list = Array.prototype.slice.call(document.querySelectorAll('video'));
+                    list = Array.prototype.slice.call(document.querySelectorAll('video, bwp-video'));
                 }
                 var target = null;
                 for (var i = 0; i < list.length; i++) {
-                    if (list[i].tagName === 'VIDEO' && (!target || !list[i].paused)) target = list[i];
+                    if ((list[i].tagName === 'VIDEO' || list[i].tagName === 'BWP-VIDEO') && (!target || !list[i].paused)) target = list[i];
                 }
                 if (target) {
                     if (target.paused) target.play(); else target.pause();

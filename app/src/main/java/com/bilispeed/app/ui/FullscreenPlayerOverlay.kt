@@ -83,6 +83,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.bilispeed.app.data.PlaybackHistoryStore
 import com.bilispeed.app.data.SpeedPrefs
 import com.bilispeed.app.ui.components.BackIcon
 import com.bilispeed.app.ui.components.BoltIcon
@@ -132,6 +133,7 @@ private enum class FullscreenModal {
 @Composable
 fun CustomFullscreenPlayerOverlay(
     title: String,
+    currentUrl: String,
     mediaState: MediaPlaybackState,
     targetSpeed: Float,
     boostSpeed: Float,
@@ -166,6 +168,11 @@ fun CustomFullscreenPlayerOverlay(
     val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
     val effectiveTitle = mediaState.videoTitle.ifBlank { title }
+    val activeEpisodeIdx = remember(mediaState.episodes) { mediaState.episodes.indexOfFirst { it.active } }
+    val videoIdentityKey = remember(currentUrl, activeEpisodeIdx, effectiveTitle) {
+        val urlKey = PlaybackHistoryStore.extractVideoKey(currentUrl) ?: currentUrl
+        "$urlKey|ep=$activeEpisodeIdx|t=$effectiveTitle"
+    }
 
     var controlsVisible by remember { mutableStateOf(true) }
     var isLocked by remember { mutableStateOf(false) }
@@ -187,7 +194,7 @@ fun CustomFullscreenPlayerOverlay(
 
     // Auto-next episode countdown when video reaches the end
     var autoNextCountdown by remember { mutableStateOf<Int?>(null) }
-    var autoNextCancelledForTitle by remember { mutableStateOf<String?>(null) }
+    var autoNextCancelledForKey by remember { mutableStateOf<String?>(null) }
 
     // Slider local drag state so scrubbing feels instantaneous without jitter from 350ms JS bridge ticks
     var isScrubbingSlider by remember { mutableStateOf(false) }
@@ -204,21 +211,21 @@ fun CustomFullscreenPlayerOverlay(
     var anchorBannerVisible by remember { mutableStateOf(false) }
     var anchorBannerTick by remember { mutableIntStateOf(0) }
 
-    // Reset anchor & auto-next cancel guard when switching to a different video or episode
-    LaunchedEffect(effectiveTitle) {
+    // Reset anchor & auto-next cancel guard when switching to a different video OR multi-P episode
+    LaunchedEffect(videoIdentityKey) {
         anchorTime = null
         anchorBannerVisible = false
         isSnappedToAnchor = false
         autoNextCountdown = null
-        autoNextCancelledForTitle = null
+        autoNextCancelledForKey = null
     }
 
     // Auto-next 3-second countdown when a multi-episode video finishes playing
-    LaunchedEffect(mediaState.isEnded, mediaState.hasNextEpisode, autoNextEpisode, autoNextCancelledForTitle, effectiveTitle) {
+    LaunchedEffect(mediaState.isEnded, mediaState.hasNextEpisode, autoNextEpisode, autoNextCancelledForKey, videoIdentityKey) {
         if (mediaState.isEnded &&
             mediaState.hasNextEpisode &&
             autoNextEpisode &&
-            autoNextCancelledForTitle != effectiveTitle
+            autoNextCancelledForKey != videoIdentityKey
         ) {
             for (sec in 3 downTo 1) {
                 autoNextCountdown = sec
@@ -365,6 +372,9 @@ fun CustomFullscreenPlayerOverlay(
                         var holdJob: Job? = if (!latestLocked && latestLongPressEnabled && latestActiveModal == FullscreenModal.NONE) {
                             scope.launch {
                                 delay(260)
+                                pendingSingleTapJob?.cancel()
+                                pendingSingleTapJob = null
+                                lastTapTimeMs = 0L
                                 boostTriggered = true
                                 isLongPressBoosting = true
                                 controlsVisible = false
@@ -379,91 +389,106 @@ fun CustomFullscreenPlayerOverlay(
                         var totalDy = 0f
                         var dragOriginDx = 0f
                         var dragOriginDy = 0f
+                        var completedNormally = false
 
-                        while (true) {
-                            val event = awaitPointerEvent()
-                            val activeChanges = event.changes
-                            if (activeChanges.all { !it.pressed }) {
-                                break
-                            }
-                            if (activeChanges.size > 1) {
-                                holdJob?.cancel()
-                                holdJob = null
-                                continue
-                            }
+                        try {
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val activeChanges = event.changes
+                                if (activeChanges.all { !it.pressed }) {
+                                    break
+                                }
+                                if (activeChanges.size > 1) {
+                                    holdJob?.cancel()
+                                    holdJob = null
+                                    continue
+                                }
 
-                            val change = activeChanges[0]
-                            val delta = change.positionChange()
-                            totalDx += delta.x
-                            totalDy += delta.y
+                                val change = activeChanges[0]
+                                val delta = change.positionChange()
+                                totalDx += delta.x
+                                totalDy += delta.y
 
-                            if (boostTriggered) {
-                                change.consume()
-                                continue
-                            }
+                                if (boostTriggered) {
+                                    change.consume()
+                                    continue
+                                }
 
-                            if (!movedBeyondSlop && (abs(totalDx) > touchSlopPx || abs(totalDy) > touchSlopPx)) {
-                                movedBeyondSlop = true
-                                dragOriginDx = totalDx
-                                dragOriginDy = totalDy
-                                holdJob?.cancel()
-                                holdJob = null
+                                if (!movedBeyondSlop && (abs(totalDx) > touchSlopPx || abs(totalDy) > touchSlopPx)) {
+                                    movedBeyondSlop = true
+                                    dragOriginDx = totalDx
+                                    dragOriginDy = totalDy
+                                    pendingSingleTapJob?.cancel()
+                                    pendingSingleTapJob = null
+                                    lastTapTimeMs = 0L
+                                    holdJob?.cancel()
+                                    holdJob = null
 
-                                if (!latestLocked && latestActiveModal == FullscreenModal.NONE) {
-                                    if (abs(totalDx) > abs(totalDy) && totalDur > 0.0) {
-                                        currentMode = DragGestureMode.SEEK
-                                        startVideoTime = latestMedia.currentTime
-                                        seekPreviewTime = startVideoTime
-                                        seekDeltaPreview = 0.0
-                                        dragMode = DragGestureMode.SEEK
-                                    } else if (abs(totalDy) >= abs(totalDx)) {
-                                        if (startPos.x < viewW * 0.5f) {
-                                            currentMode = DragGestureMode.BRIGHTNESS
-                                            startBrightness = getBrightness()
-                                            brightnessPreview = startBrightness
-                                            dragMode = DragGestureMode.BRIGHTNESS
-                                        } else {
-                                            currentMode = DragGestureMode.VOLUME
-                                            startVolume = getVolume()
-                                            volumePreview = startVolume
-                                            dragMode = DragGestureMode.VOLUME
+                                    if (!latestLocked && latestActiveModal == FullscreenModal.NONE) {
+                                        if (abs(totalDx) > abs(totalDy) && totalDur > 0.0) {
+                                            currentMode = DragGestureMode.SEEK
+                                            startVideoTime = latestMedia.currentTime
+                                            seekPreviewTime = startVideoTime
+                                            seekDeltaPreview = 0.0
+                                            dragMode = DragGestureMode.SEEK
+                                        } else if (abs(totalDy) >= abs(totalDx)) {
+                                            if (startPos.x < viewW * 0.5f) {
+                                                currentMode = DragGestureMode.BRIGHTNESS
+                                                startBrightness = getBrightness()
+                                                brightnessPreview = startBrightness
+                                                dragMode = DragGestureMode.BRIGHTNESS
+                                            } else {
+                                                currentMode = DragGestureMode.VOLUME
+                                                startVolume = getVolume()
+                                                volumePreview = startVolume
+                                                dragMode = DragGestureMode.VOLUME
+                                            }
                                         }
                                     }
                                 }
-                            }
 
-                            if (movedBeyondSlop && currentMode != DragGestureMode.NONE) {
-                                change.consume()
-                                val effDx = totalDx - dragOriginDx
-                                val effDy = totalDy - dragOriginDy
-                                when (currentMode) {
-                                    DragGestureMode.SEEK -> {
-                                        val scrubSpan = totalDur.coerceAtMost(180.0)
-                                        val deltaSec = (effDx / viewW) * scrubSpan
-                                        val nextTime = (startVideoTime + deltaSec).coerceIn(0.0, totalDur)
-                                        seekPreviewTime = nextTime
-                                        seekDeltaPreview = nextTime - startVideoTime
+                                if (movedBeyondSlop && currentMode != DragGestureMode.NONE) {
+                                    change.consume()
+                                    val effDx = totalDx - dragOriginDx
+                                    val effDy = totalDy - dragOriginDy
+                                    when (currentMode) {
+                                        DragGestureMode.SEEK -> {
+                                            val scrubSpan = totalDur.coerceAtMost(180.0)
+                                            val deltaSec = (effDx / viewW) * scrubSpan
+                                            val nextTime = (startVideoTime + deltaSec).coerceIn(0.0, totalDur)
+                                            seekPreviewTime = nextTime
+                                            seekDeltaPreview = nextTime - startVideoTime
+                                        }
+                                        DragGestureMode.BRIGHTNESS -> {
+                                            val nextB = (startBrightness - (effDy / (viewH * 0.65f))).coerceIn(0.02f, 1.0f)
+                                            brightnessPreview = nextB
+                                            setBrightness(nextB)
+                                        }
+                                        DragGestureMode.VOLUME -> {
+                                            val nextV = (startVolume - (effDy / (viewH * 0.65f))).coerceIn(0.0f, 1.0f)
+                                            volumePreview = nextV
+                                            setVolume(nextV)
+                                        }
+                                        DragGestureMode.NONE -> Unit
                                     }
-                                    DragGestureMode.BRIGHTNESS -> {
-                                        val nextB = (startBrightness - (effDy / (viewH * 0.65f))).coerceIn(0.02f, 1.0f)
-                                        brightnessPreview = nextB
-                                        setBrightness(nextB)
-                                    }
-                                    DragGestureMode.VOLUME -> {
-                                        val nextV = (startVolume - (effDy / (viewH * 0.65f))).coerceIn(0.0f, 1.0f)
-                                        volumePreview = nextV
-                                        setVolume(nextV)
-                                    }
-                                    DragGestureMode.NONE -> Unit
                                 }
+                            }
+                            completedNormally = true
+                        } finally {
+                            // Guaranteed cleanup even if a phone call / system dialog cancels pointerInput
+                            holdJob?.cancel()
+                            if (boostTriggered) {
+                                isLongPressBoosting = false
+                                onLongPressBoostChange(false)
+                            }
+                            if (!completedNormally && currentMode != DragGestureMode.NONE) {
+                                dragMode = DragGestureMode.NONE
                             }
                         }
 
-                        // Pointer lifted
-                        holdJob?.cancel()
+                        // Pointer lifted normally
                         if (boostTriggered) {
-                            isLongPressBoosting = false
-                            onLongPressBoostChange(false)
+                            // Already restored in finally block above
                         } else if (currentMode == DragGestureMode.SEEK) {
                             seekWithMemory(startVideoTime, seekPreviewTime)
                             dragMode = DragGestureMode.NONE
@@ -668,9 +693,13 @@ fun CustomFullscreenPlayerOverlay(
             }
         }
 
-        // 3c. Cross-session resume toast (bottom-left, never overlaps bottom-center subtitles)
+        // 3c. Cross-session resume toast (bottom-left, hidden when anchor toast is showing so they never overlap)
         AnimatedVisibility(
-            visible = resumePromptSec != null && !barsVisible && !isLocked && activeModal == FullscreenModal.NONE,
+            visible = resumePromptSec != null &&
+                !(floatingAnchor != null && anchorBannerVisible) &&
+                !barsVisible &&
+                !isLocked &&
+                activeModal == FullscreenModal.NONE,
             enter = fadeIn(tween(180, easing = FsEaseOut)),
             exit = fadeOut(tween(160, easing = FsEaseIn)),
             modifier = Modifier
@@ -735,7 +764,7 @@ fun CustomFullscreenPlayerOverlay(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(6.dp))
                                 .clickable {
-                                    autoNextCancelledForTitle = effectiveTitle
+                                    autoNextCancelledForKey = videoIdentityKey
                                     autoNextCountdown = null
                                 }
                                 .padding(horizontal = 4.dp, vertical = 2.dp)
@@ -2691,6 +2720,9 @@ private fun BiliNativeSeekBar(
     modifier: Modifier = Modifier
 ) {
     val latestAnchor by rememberUpdatedState(anchorFraction)
+    val latestOnScrubStart by rememberUpdatedState(onScrubStart)
+    val latestOnScrubMove by rememberUpdatedState(onScrubMove)
+    val latestOnScrubEnd by rememberUpdatedState(onScrubEnd)
 
     fun resolveFraction(x: Float, widthPx: Float, hPadPx: Float): Pair<Float, Boolean> {
         val span = (widthPx - hPadPx * 2f).coerceAtLeast(1f)
@@ -2712,20 +2744,23 @@ private fun BiliNativeSeekBar(
                     down.consume()
                     val w = size.width.coerceAtLeast(1).toFloat()
                     var last = resolveFraction(down.position.x, w, hPadPx)
-                    onScrubStart(last.first, last.second)
+                    latestOnScrubStart(last.first, last.second)
 
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        val change = event.changes.firstOrNull() ?: break
-                        if (!change.pressed) {
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull() ?: break
+                            if (!change.pressed) {
+                                change.consume()
+                                break
+                            }
                             change.consume()
-                            break
+                            last = resolveFraction(change.position.x, w, hPadPx)
+                            latestOnScrubMove(last.first, last.second)
                         }
-                        change.consume()
-                        last = resolveFraction(change.position.x, w, hPadPx)
-                        onScrubMove(last.first, last.second)
+                    } finally {
+                        latestOnScrubEnd(last.first, last.second)
                     }
-                    onScrubEnd(last.first, last.second)
                 }
             },
         contentAlignment = Alignment.Center

@@ -8,8 +8,6 @@ import android.provider.Settings
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
@@ -22,6 +20,7 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.Collections
 
 sealed class UpdateCheckResult {
     data class UpdateAvailable(val release: ReleaseInfo) : UpdateCheckResult()
@@ -250,15 +249,18 @@ object AppUpdater {
         val toProbe = (if (hasCustomProxy) candidates.drop(1) else candidates).take(5)
         if (toProbe.isEmpty()) return candidates
 
-        val scored = withTimeoutOrNull(PROBE_OVERALL_CAP_MS) {
+        // Collect completed probes incrementally so 1 stalled mirror never discards fast results on timeout
+        val collected = Collections.synchronizedList(mutableListOf<MirrorProbeResult>())
+        withTimeoutOrNull(PROBE_OVERALL_CAP_MS) {
             coroutineScope {
-                toProbe.map { url ->
-                    async(Dispatchers.IO) {
-                        probeMirrorThroughput(url)
+                toProbe.forEach { url ->
+                    launch(Dispatchers.IO) {
+                        probeMirrorThroughput(url)?.let { collected.add(it) }
                     }
-                }.awaitAll().filterNotNull()
+                }
             }
-        }.orEmpty()
+        }
+        val scored = synchronized(collected) { collected.toList() }
 
         val sortedFast = scored
             .sortedByDescending { it.bytesPerSec }
@@ -383,7 +385,7 @@ object AppUpdater {
                             windowStartMs = nowMs
                             windowStartBytes = downloadedBytes
 
-                            if (abortOnSlowSpeed && downloadedBytes < totalBytes) {
+                            if (abortOnSlowSpeed && (totalBytes <= 0L || downloadedBytes < totalBytes)) {
                                 if (currentSpeedBps < SLOW_SPEED_THRESHOLD_BPS) {
                                     if (slowSinceMs == 0L) {
                                         slowSinceMs = nowMs

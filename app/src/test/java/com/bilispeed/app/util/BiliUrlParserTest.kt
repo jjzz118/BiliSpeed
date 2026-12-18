@@ -55,6 +55,15 @@ class BiliUrlParserTest {
 
         val desktopSearch = BiliUrlParser.parseUserInput("高等数学", desktopMode = true)
         assertTrue(desktopSearch.startsWith("https://search.bilibili.com/all?keyword="))
+
+        // Keywords containing dots (anime titles, decimals, version strings) must search instead of opening bogus URLs
+        assertTrue(BiliUrlParser.parseUserInput("Dr.Stone", desktopMode = true).startsWith("https://search.bilibili.com/all?keyword="))
+        assertTrue(BiliUrlParser.parseUserInput("3.14", desktopMode = true).startsWith("https://search.bilibili.com/all?keyword="))
+        assertTrue(BiliUrlParser.parseUserInput("v2.6.1", desktopMode = true).startsWith("https://search.bilibili.com/all?keyword="))
+
+        // Real bare domains still open as https URLs
+        assertEquals("https://example.com/hello", BiliUrlParser.parseUserInput("example.com/hello", desktopMode = true))
+        assertEquals("https://www.foo.bar", BiliUrlParser.parseUserInput("www.foo.bar", desktopMode = true))
     }
 
     @Test

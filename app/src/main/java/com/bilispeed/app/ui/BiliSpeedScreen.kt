@@ -701,6 +701,7 @@ private fun FullscreenOverlayHost(
     // BiliSpeedScreen, TopCinemaBar, AndroidView, and MainActivity SideEffect never recompose on ticks.
     CustomFullscreenPlayerOverlay(
         title = uiState.pageTitle,
+        currentUrl = uiState.currentUrl,
         mediaState = mediaStateProvider(),
         targetSpeed = uiState.targetSpeed,
         boostSpeed = uiState.boostSpeed,
