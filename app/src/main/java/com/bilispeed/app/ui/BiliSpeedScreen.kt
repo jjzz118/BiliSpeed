@@ -60,6 +60,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -147,7 +148,6 @@ data class PlayerUiState(
     val autoCheckUpdate: Boolean = true,
     val updateState: UpdateUiState = UpdateUiState.Idle,
     val showUpdateDialog: Boolean = false,
-    val mediaState: MediaPlaybackState = MediaPlaybackState(),
     val isLoggedIn: Boolean = false,
     val clipboardHintUrl: String? = null,
     val isFullscreen: Boolean = false,
@@ -165,6 +165,7 @@ private val SmoothEaseIn = CubicBezierEasing(0.36f, 0.0f, 0.72f, 1.0f)
 @Composable
 fun BiliSpeedScreen(
     uiState: PlayerUiState,
+    mediaStateProvider: () -> MediaPlaybackState,
     webView: WebView,
     onNavigateBack: () -> Unit,
     onNavigateHome: () -> Unit,
@@ -407,7 +408,7 @@ fun BiliSpeedScreen(
             ) {
                 BottomCinemaDock(
                     targetSpeed = uiState.targetSpeed,
-                    mediaState = uiState.mediaState,
+                    mediaStateProvider = mediaStateProvider,
                     onSelectSpeed = onSelectSpeed,
                     onOpenSpeedSheet = { showSpeedSheet = true },
                     onToggleImmersiveMode = onToggleImmersiveMode
@@ -448,17 +449,9 @@ fun BiliSpeedScreen(
                     modifier = Modifier.fillMaxSize()
                 )
 
-                CustomFullscreenPlayerOverlay(
-                    title = uiState.pageTitle,
-                    mediaState = uiState.mediaState,
-                    targetSpeed = uiState.targetSpeed,
-                    boostSpeed = uiState.boostSpeed,
-                    longPressBoostEnabled = uiState.longPressBoostEnabled,
-                    zoneDoubleTapSeek = uiState.zoneDoubleTapSeek,
-                    autoNextEpisode = uiState.autoNextEpisode,
-                    isPortraitFullscreen = uiState.isPortraitFullscreen,
-                    resumePromptSec = uiState.resumePromptSec,
-                    displayConfig = uiState.displayConfig,
+                FullscreenOverlayHost(
+                    uiState = uiState,
+                    mediaStateProvider = mediaStateProvider,
                     getBrightness = getBrightness,
                     setBrightness = setBrightness,
                     getVolume = getVolume,
@@ -495,6 +488,7 @@ fun BiliSpeedScreen(
         ) {
             SpeedControlSheetContent(
                 uiState = uiState,
+                mediaStateProvider = mediaStateProvider,
                 onSelectSpeed = onSelectSpeed,
                 onToggleLongPressBoost = onToggleLongPressBoost,
                 onBoostSpeedChange = onBoostSpeedChange,
@@ -678,9 +672,72 @@ private fun TopCinemaBar(
 }
 
 @Composable
+private fun FullscreenOverlayHost(
+    uiState: PlayerUiState,
+    mediaStateProvider: () -> MediaPlaybackState,
+    getBrightness: () -> Float,
+    setBrightness: (Float) -> Unit,
+    getVolume: () -> Float,
+    setVolume: (Float) -> Unit,
+    onExitFullscreen: () -> Unit,
+    onToggleFullscreenOrientation: () -> Unit,
+    onTogglePlay: () -> Unit,
+    onSeekDelta: (Float) -> Unit,
+    onSeekTo: (Double) -> Unit,
+    onRestartFromZero: () -> Unit,
+    onDismissResumePrompt: () -> Unit,
+    onSelectSpeed: (Float) -> Unit,
+    onSelectBoostSpeed: (Float) -> Unit,
+    onLongPressBoostChange: (Boolean) -> Unit,
+    onToggleDanmaku: (Boolean) -> Unit,
+    onSelectQuality: (Int) -> Unit,
+    onSelectSubtitle: (Int) -> Unit,
+    onUpdateDisplayConfig: (PlayerDisplayConfig) -> Unit,
+    onControlsVisibleChange: (Boolean) -> Unit,
+    onSelectEpisode: (Int) -> Unit,
+    onNextEpisode: () -> Unit
+) {
+    // Isolates 350ms mediaState recompositions inside fullscreen overlay only;
+    // BiliSpeedScreen, TopCinemaBar, AndroidView, and MainActivity SideEffect never recompose on ticks.
+    CustomFullscreenPlayerOverlay(
+        title = uiState.pageTitle,
+        mediaState = mediaStateProvider(),
+        targetSpeed = uiState.targetSpeed,
+        boostSpeed = uiState.boostSpeed,
+        longPressBoostEnabled = uiState.longPressBoostEnabled,
+        zoneDoubleTapSeek = uiState.zoneDoubleTapSeek,
+        autoNextEpisode = uiState.autoNextEpisode,
+        isPortraitFullscreen = uiState.isPortraitFullscreen,
+        resumePromptSec = uiState.resumePromptSec,
+        displayConfig = uiState.displayConfig,
+        getBrightness = getBrightness,
+        setBrightness = setBrightness,
+        getVolume = getVolume,
+        setVolume = setVolume,
+        onExitFullscreen = onExitFullscreen,
+        onToggleFullscreenOrientation = onToggleFullscreenOrientation,
+        onTogglePlay = onTogglePlay,
+        onSeekDelta = onSeekDelta,
+        onSeekTo = onSeekTo,
+        onRestartFromZero = onRestartFromZero,
+        onDismissResumePrompt = onDismissResumePrompt,
+        onSelectSpeed = onSelectSpeed,
+        onSelectBoostSpeed = onSelectBoostSpeed,
+        onLongPressBoostChange = onLongPressBoostChange,
+        onToggleDanmaku = onToggleDanmaku,
+        onSelectQuality = onSelectQuality,
+        onSelectSubtitle = onSelectSubtitle,
+        onUpdateDisplayConfig = onUpdateDisplayConfig,
+        onControlsVisibleChange = onControlsVisibleChange,
+        onSelectEpisode = onSelectEpisode,
+        onNextEpisode = onNextEpisode
+    )
+}
+
+@Composable
 private fun BottomCinemaDock(
     targetSpeed: Float,
-    mediaState: MediaPlaybackState,
+    mediaStateProvider: () -> MediaPlaybackState,
     onSelectSpeed: (Float) -> Unit,
     onOpenSpeedSheet: () -> Unit,
     onToggleImmersiveMode: () -> Unit
@@ -699,50 +756,11 @@ private fun BottomCinemaDock(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                // Clearly tappable Speed & Long-Press Drawer trigger with smooth speed ticker
-                val badgeBg by animateColorAsState(
-                    targetValue = if (mediaState.hasVideo) colors.pinkSoft else colors.bgCard,
-                    animationSpec = tween(220),
-                    label = "badgeBg"
+                LiveDockSpeedBadge(
+                    targetSpeed = targetSpeed,
+                    mediaStateProvider = mediaStateProvider,
+                    onClick = onOpenSpeedSheet
                 )
-                val badgeBorder by animateColorAsState(
-                    targetValue = if (mediaState.hasVideo) BiliPink.copy(alpha = 0.65f) else colors.borderSubtle,
-                    animationSpec = tween(220),
-                    label = "badgeBorder"
-                )
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = badgeBg,
-                    border = BorderStroke(1.dp, badgeBorder),
-                    modifier = Modifier
-                        .height(34.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .bounceClickable(onClick = onOpenSpeedSheet)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 9.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        val dotColor by animateColorAsState(
-                            targetValue = if (mediaState.hasVideo) ActiveGreen else colors.textSecondary.copy(alpha = 0.45f),
-                            animationSpec = tween(250),
-                            label = "dotColor"
-                        )
-                        Box(
-                            modifier = Modifier
-                                .size(6.dp)
-                                .clip(CircleShape)
-                                .background(dotColor)
-                        )
-                        AnimatedSpeedLabel(
-                            text = "${formatSpeed(if (mediaState.hasVideo) mediaState.actualSpeed else targetSpeed)} ▾",
-                            color = if (mediaState.hasVideo) BiliPink else colors.textPrimary,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
 
                 // Scrollable quick speed chips with subtle haptic feedback
                 val haptic = LocalHapticFeedback.current
@@ -795,8 +813,71 @@ private fun BottomCinemaDock(
 }
 
 @Composable
+private fun LiveDockSpeedBadge(
+    targetSpeed: Float,
+    mediaStateProvider: () -> MediaPlaybackState,
+    onClick: () -> Unit
+) {
+    val colors = LocalBiliColors.current
+    // Only recomposes when hasVideo or actualSpeed changes — zero recompositions on 350ms playback time ticks
+    val badgeStatus by remember(mediaStateProvider) {
+        derivedStateOf {
+            val m = mediaStateProvider()
+            m.hasVideo to m.actualSpeed
+        }
+    }
+    val hasVideo = badgeStatus.first
+    val actualSpeed = badgeStatus.second
+
+    val badgeBg by animateColorAsState(
+        targetValue = if (hasVideo) colors.pinkSoft else colors.bgCard,
+        animationSpec = tween(220),
+        label = "badgeBg"
+    )
+    val badgeBorder by animateColorAsState(
+        targetValue = if (hasVideo) BiliPink.copy(alpha = 0.65f) else colors.borderSubtle,
+        animationSpec = tween(220),
+        label = "badgeBorder"
+    )
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = badgeBg,
+        border = BorderStroke(1.dp, badgeBorder),
+        modifier = Modifier
+            .height(34.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .bounceClickable(onClick = onClick)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            val dotColor by animateColorAsState(
+                targetValue = if (hasVideo) ActiveGreen else colors.textSecondary.copy(alpha = 0.45f),
+                animationSpec = tween(250),
+                label = "dotColor"
+            )
+            Box(
+                modifier = Modifier
+                    .size(6.dp)
+                    .clip(CircleShape)
+                    .background(dotColor)
+            )
+            AnimatedSpeedLabel(
+                text = "${formatSpeed(if (hasVideo) actualSpeed else targetSpeed)} ▾",
+                color = if (hasVideo) BiliPink else colors.textPrimary,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold
+            )
+        }
+    }
+}
+
+@Composable
 private fun SpeedControlSheetContent(
     uiState: PlayerUiState,
+    mediaStateProvider: () -> MediaPlaybackState,
     onSelectSpeed: (Float) -> Unit,
     onToggleLongPressBoost: (Boolean) -> Unit,
     onBoostSpeedChange: (Float) -> Unit,
@@ -804,6 +885,14 @@ private fun SpeedControlSheetContent(
     onToggleImmersiveMode: () -> Unit
 ) {
     val colors = LocalBiliColors.current
+    val liveStatus by remember(mediaStateProvider) {
+        derivedStateOf {
+            val m = mediaStateProvider()
+            m.hasVideo to m.actualSpeed
+        }
+    }
+    val hasVideo = liveStatus.first
+    val actualSpeed = liveStatus.second
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -825,11 +914,11 @@ private fun SpeedControlSheetContent(
                     modifier = Modifier
                         .size(8.dp)
                         .clip(CircleShape)
-                        .background(if (uiState.mediaState.hasVideo) ActiveGreen else colors.textSecondary.copy(alpha = 0.45f))
+                        .background(if (hasVideo) ActiveGreen else colors.textSecondary.copy(alpha = 0.45f))
                 )
                 Text(
-                    text = if (uiState.mediaState.hasVideo) {
-                        "倍速控制 · 当前 ${formatSpeed(uiState.mediaState.actualSpeed)}"
+                    text = if (hasVideo) {
+                        "倍速控制 · 当前 ${formatSpeed(actualSpeed)}"
                     } else {
                         "倍速控制 · 目标 ${formatSpeed(uiState.targetSpeed)}"
                     },

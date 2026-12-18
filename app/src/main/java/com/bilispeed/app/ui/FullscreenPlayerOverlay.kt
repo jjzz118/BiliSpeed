@@ -377,6 +377,8 @@ fun CustomFullscreenPlayerOverlay(
 
                         var totalDx = 0f
                         var totalDy = 0f
+                        var dragOriginDx = 0f
+                        var dragOriginDy = 0f
 
                         while (true) {
                             val event = awaitPointerEvent()
@@ -402,6 +404,8 @@ fun CustomFullscreenPlayerOverlay(
 
                             if (!movedBeyondSlop && (abs(totalDx) > touchSlopPx || abs(totalDy) > touchSlopPx)) {
                                 movedBeyondSlop = true
+                                dragOriginDx = totalDx
+                                dragOriginDy = totalDy
                                 holdJob?.cancel()
                                 holdJob = null
 
@@ -409,6 +413,8 @@ fun CustomFullscreenPlayerOverlay(
                                     if (abs(totalDx) > abs(totalDy) && totalDur > 0.0) {
                                         currentMode = DragGestureMode.SEEK
                                         startVideoTime = latestMedia.currentTime
+                                        seekPreviewTime = startVideoTime
+                                        seekDeltaPreview = 0.0
                                         dragMode = DragGestureMode.SEEK
                                     } else if (abs(totalDy) >= abs(totalDx)) {
                                         if (startPos.x < viewW * 0.5f) {
@@ -428,21 +434,23 @@ fun CustomFullscreenPlayerOverlay(
 
                             if (movedBeyondSlop && currentMode != DragGestureMode.NONE) {
                                 change.consume()
+                                val effDx = totalDx - dragOriginDx
+                                val effDy = totalDy - dragOriginDy
                                 when (currentMode) {
                                     DragGestureMode.SEEK -> {
                                         val scrubSpan = totalDur.coerceAtMost(180.0)
-                                        val deltaSec = (totalDx / viewW) * scrubSpan
+                                        val deltaSec = (effDx / viewW) * scrubSpan
                                         val nextTime = (startVideoTime + deltaSec).coerceIn(0.0, totalDur)
                                         seekPreviewTime = nextTime
                                         seekDeltaPreview = nextTime - startVideoTime
                                     }
                                     DragGestureMode.BRIGHTNESS -> {
-                                        val nextB = (startBrightness - (totalDy / (viewH * 0.65f))).coerceIn(0.02f, 1.0f)
+                                        val nextB = (startBrightness - (effDy / (viewH * 0.65f))).coerceIn(0.02f, 1.0f)
                                         brightnessPreview = nextB
                                         setBrightness(nextB)
                                     }
                                     DragGestureMode.VOLUME -> {
-                                        val nextV = (startVolume - (totalDy / (viewH * 0.65f))).coerceIn(0.0f, 1.0f)
+                                        val nextV = (startVolume - (effDy / (viewH * 0.65f))).coerceIn(0.0f, 1.0f)
                                         volumePreview = nextV
                                         setVolume(nextV)
                                     }
@@ -469,7 +477,7 @@ fun CustomFullscreenPlayerOverlay(
                                 activeModal = FullscreenModal.NONE
                             } else {
                                 val now = System.currentTimeMillis()
-                                if (now - lastTapTimeMs < 240L) {
+                                if (now - lastTapTimeMs < 195L) {
                                     pendingSingleTapJob?.cancel()
                                     pendingSingleTapJob = null
                                     lastTapTimeMs = 0L
@@ -495,7 +503,7 @@ fun CustomFullscreenPlayerOverlay(
                                     lastTapTimeMs = now
                                     pendingSingleTapJob?.cancel()
                                     pendingSingleTapJob = scope.launch {
-                                        delay(240L)
+                                        delay(195L)
                                         controlsVisible = !controlsVisible
                                         interactionTick++
                                     }

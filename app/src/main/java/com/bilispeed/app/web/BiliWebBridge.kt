@@ -69,6 +69,17 @@ data class MediaPlaybackState(
 class BiliWebBridge(
     private val onStateUpdate: (MediaPlaybackState) -> Unit
 ) {
+    // Memoize serialized metadata strings so 350ms playback ticks reuse immutable List instances
+    // (cuts per-second GC allocations and lets Compose skip unchanged list subtrees via reference equality).
+    private var lastQualitiesRaw: String? = null
+    private var lastQualities: List<QualityOption> = emptyList()
+    private var lastSubtitlesRaw: String? = null
+    private var lastSubtitles: List<SubtitleOption> = emptyList()
+    private var lastEpisodesRaw: String? = null
+    private var lastEpisodes: List<EpisodeOption> = emptyList()
+    private var lastChaptersRaw: String? = null
+    private var lastChapters: List<ChapterOption> = emptyList()
+
     @JavascriptInterface
     fun onMediaState(
         hasVideo: Boolean,
@@ -93,16 +104,41 @@ class BiliWebBridge(
         episodesSerialized: String,
         chaptersSerialized: String
     ) {
-        val qualities = parseOptions(qualitiesSerialized) { idx, label, active ->
-            QualityOption(idx, label, active)
+        val qualities: List<QualityOption>
+        val subtitles: List<SubtitleOption>
+        val episodes: List<EpisodeOption>
+        val chapters: List<ChapterOption>
+        synchronized(this) {
+            if (qualitiesSerialized != lastQualitiesRaw) {
+                lastQualitiesRaw = qualitiesSerialized
+                lastQualities = parseOptions(qualitiesSerialized) { idx, label, active ->
+                    QualityOption(idx, label, active)
+                }
+            }
+            qualities = lastQualities
+
+            if (subtitlesSerialized != lastSubtitlesRaw) {
+                lastSubtitlesRaw = subtitlesSerialized
+                lastSubtitles = parseOptions(subtitlesSerialized) { idx, label, active ->
+                    SubtitleOption(idx, label, active)
+                }
+            }
+            subtitles = lastSubtitles
+
+            if (episodesSerialized != lastEpisodesRaw) {
+                lastEpisodesRaw = episodesSerialized
+                lastEpisodes = parseOptions(episodesSerialized) { idx, label, active ->
+                    EpisodeOption(idx, label, active)
+                }
+            }
+            episodes = lastEpisodes
+
+            if (chaptersSerialized != lastChaptersRaw) {
+                lastChaptersRaw = chaptersSerialized
+                lastChapters = parseChapters(chaptersSerialized)
+            }
+            chapters = lastChapters
         }
-        val subtitles = parseOptions(subtitlesSerialized) { idx, label, active ->
-            SubtitleOption(idx, label, active)
-        }
-        val episodes = parseOptions(episodesSerialized) { idx, label, active ->
-            EpisodeOption(idx, label, active)
-        }
-        val chapters = parseChapters(chaptersSerialized)
         onStateUpdate(
             MediaPlaybackState(
                 hasVideo = hasVideo,

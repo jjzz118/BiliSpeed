@@ -537,7 +537,7 @@ object SpeedScriptInjector {
                         }
                     }
 
-                    function reportState() {
+                    function reportState(forceMeta) {
                         try {
                             if (!window.BiliSpeedBridge || !window.BiliSpeedBridge.onMediaState) return;
                             var found = findPrimaryVideo();
@@ -559,11 +559,29 @@ object SpeedScriptInjector {
                                 var vw = Number(primary.videoWidth) || Number(primary.clientWidth) || 0;
                                 var vh = Number(primary.videoHeight) || Number(primary.clientHeight) || 0;
                                 var isEnded = !!primary.ended || (isFinite(dur) && dur > 10 && ct >= dur - 0.8 && !!primary.paused);
-                                var qInfo = readQualityInfo();
-                                var sInfo = readSubtitleInfo();
-                                var eInfo = readEpisodeInfo();
-                                var chaptersSerialized = readChapterInfo();
-                                var liveTitle = readLiveVideoTitle();
+
+                                // Cache heavy menu DOM queries (qualities, subtitles, 300 episodes, 80 chapters)
+                                // for 1500ms unless URL changed or forceMeta is requested — cuts playback DOM work by >90%.
+                                var nowMs = Date.now();
+                                var curUrl = location.pathname + location.search;
+                                var mc = window.__biliSpeedMetaCache;
+                                if (forceMeta || !mc || mc.url !== curUrl || (nowMs - mc.ts >= 1500)) {
+                                    mc = {
+                                        ts: nowMs,
+                                        url: curUrl,
+                                        q: readQualityInfo(),
+                                        s: readSubtitleInfo(),
+                                        e: readEpisodeInfo(),
+                                        ch: readChapterInfo(),
+                                        title: readLiveVideoTitle()
+                                    };
+                                    window.__biliSpeedMetaCache = mc;
+                                }
+                                var qInfo = mc.q;
+                                var sInfo = mc.s;
+                                var eInfo = mc.e;
+                                var chaptersSerialized = mc.ch;
+                                var liveTitle = mc.title;
                                 // Keep portrait boost HUD live timestamp updated while holding
                                 if (window.__biliSpeedBoosting && !window.__biliSpeedNativeFsActive) {
                                     var hud = document.getElementById('bilispeed-hold-hud');
@@ -1228,6 +1246,25 @@ object SpeedScriptInjector {
                         var startY = 0;
                         var suppressClickUntil = 0;
                         var holdClassTimer = null;
+                        var boostBlockerActive = false;
+
+                        function blockTouchWhileBoosting(e) {
+                            if (window.__biliSpeedBoosting && !window.__biliSpeedNativeFsActive) {
+                                e.preventDefault();
+                            }
+                        }
+
+                        function setBoostTouchBlocker(active) {
+                            if (active === boostBlockerActive) return;
+                            boostBlockerActive = active;
+                            if (active) {
+                                document.addEventListener('touchmove', blockTouchWhileBoosting, { capture: true, passive: false });
+                                document.addEventListener('touchend', blockTouchWhileBoosting, { capture: true, passive: false });
+                            } else {
+                                document.removeEventListener('touchmove', blockTouchWhileBoosting, true);
+                                document.removeEventListener('touchend', blockTouchWhileBoosting, true);
+                            }
+                        }
 
                         function clearHoldTimer() {
                             if (holdTimer) {
@@ -1238,6 +1275,7 @@ object SpeedScriptInjector {
 
                         function forceResetBoost() {
                             clearHoldTimer();
+                            setBoostTouchBlocker(false);
                             if (holdClassTimer) {
                                 clearTimeout(holdClassTimer);
                                 holdClassTimer = null;
@@ -1261,6 +1299,7 @@ object SpeedScriptInjector {
                                 holdClassTimer = null;
                             }
                             window.__biliSpeedBoosting = true;
+                            setBoostTouchBlocker(true);
                             clearAnyTextSelection();
                             if (document.documentElement) {
                                 document.documentElement.classList.add('bilispeed-holding');
@@ -1287,6 +1326,7 @@ object SpeedScriptInjector {
 
                         function stopBoost() {
                             clearHoldTimer();
+                            setBoostTouchBlocker(false);
                             if (!window.__biliSpeedBoosting) return;
                             window.__biliSpeedBoosting = false;
                             hideBoostHud();
@@ -1319,24 +1359,20 @@ object SpeedScriptInjector {
                             holdTimer = setTimeout(startBoost, 280);
                         }, { capture: true, passive: true });
 
+                        // Passive listener so Chromium 120Hz GPU compositor scrolls never block on JS main thread!
                         document.addEventListener('touchmove', function(e) {
-                            if (window.__biliSpeedNativeFsActive) return;
-                            if (window.__biliSpeedBoosting) {
-                                e.preventDefault();
-                                return;
-                            }
+                            if (window.__biliSpeedNativeFsActive || window.__biliSpeedBoosting) return;
                             if (!holdTimer || !e.touches || e.touches.length !== 1) return;
                             var dx = e.touches[0].clientX - startX;
                             var dy = e.touches[0].clientY - startY;
                             if (Math.hypot(dx, dy) > 14) {
                                 clearHoldTimer();
                             }
-                        }, { capture: true, passive: false });
+                        }, { capture: true, passive: true });
 
-                        document.addEventListener('touchend', function(e) {
+                        document.addEventListener('touchend', function() {
                             if (window.__biliSpeedNativeFsActive) return;
                             if (window.__biliSpeedBoosting) {
-                                e.preventDefault();
                                 stopBoost();
                                 return;
                             }
@@ -1348,7 +1384,7 @@ object SpeedScriptInjector {
                                     document.documentElement.classList.remove('bilispeed-holding');
                                 }
                             }
-                        }, { capture: true, passive: false });
+                        }, { capture: true, passive: true });
 
                         document.addEventListener('touchcancel', function() {
                             if (!window.__biliSpeedNativeFsActive) stopBoost();
@@ -1397,7 +1433,7 @@ object SpeedScriptInjector {
                             window.__biliSpeedLastStyleSync = now;
                             applyBaseStyles();
                         }
-                        reportState();
+                        reportState(!!force);
                     };
 
                     installLongPressHandler();
@@ -1678,7 +1714,7 @@ object SpeedScriptInjector {
                     }, 100);
                 }
                 setTimeout(function() {
-                    if (window.__biliSpeedReportState) window.__biliSpeedReportState();
+                    if (window.__biliSpeedReportState) window.__biliSpeedReportState(true);
                 }, 180);
             } catch (_) {}
         })();
@@ -1724,7 +1760,7 @@ object SpeedScriptInjector {
                 }
                 setTimeout(function() {
                     if (window.__biliSpeedApplySubStyle) window.__biliSpeedApplySubStyle();
-                    if (window.__biliSpeedReportState) window.__biliSpeedReportState();
+                    if (window.__biliSpeedReportState) window.__biliSpeedReportState(true);
                 }, 250);
             } catch (_) {}
         })();

@@ -21,8 +21,8 @@ android {
         applicationId = "com.bilispeed.app"
         minSdk = 24
         targetSdk = 36
-        versionCode = 24
-        versionName = "2.6.0"
+        versionCode = 25
+        versionName = "2.6.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -51,7 +51,8 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
             signingConfig = signingConfigs.getByName("release")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),

@@ -40,6 +40,7 @@ import com.bilispeed.app.update.ReleaseInfo
 import com.bilispeed.app.update.UpdateCheckResult
 import com.bilispeed.app.util.BiliUrlParser
 import com.bilispeed.app.web.BiliWebBridge
+import com.bilispeed.app.web.MediaPlaybackState
 import com.bilispeed.app.web.PlayerDisplayConfig
 import com.bilispeed.app.web.SpeedScriptInjector
 import kotlinx.coroutines.CancellationException
@@ -75,6 +76,7 @@ class MainActivity : ComponentActivity() {
     private var lastAppliedVolumeStep = -1
 
     private var uiState by mutableStateOf(PlayerUiState())
+    private var mediaState by mutableStateOf(MediaPlaybackState())
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -154,6 +156,7 @@ class MainActivity : ComponentActivity() {
                 }
                 BiliSpeedScreen(
                     uiState = uiState,
+                    mediaStateProvider = { mediaState },
                     webView = webView,
                     onNavigateBack = {
                         if (webView.canGoBack()) webView.goBack()
@@ -183,9 +186,7 @@ class MainActivity : ComponentActivity() {
                         webView.evaluateJavascript(SpeedScriptInjector.buildSetTimeScript(seconds), null)
                     },
                     onTogglePlay = {
-                        uiState = uiState.copy(
-                            mediaState = uiState.mediaState.copy(isPlaying = !uiState.mediaState.isPlaying)
-                        )
+                        mediaState = mediaState.copy(isPlaying = !mediaState.isPlaying)
                         webView.evaluateJavascript(SpeedScriptInjector.buildTogglePlayScript(), null)
                     },
                     onExitFullscreen = {
@@ -215,9 +216,7 @@ class MainActivity : ComponentActivity() {
                         webView.evaluateJavascript(SpeedScriptInjector.buildSetBoostOverrideScript(active), null)
                     },
                     onToggleDanmaku = { visible ->
-                        uiState = uiState.copy(
-                            mediaState = uiState.mediaState.copy(danmakuVisible = visible)
-                        )
+                        mediaState = mediaState.copy(danmakuVisible = visible)
                         webView.evaluateJavascript(SpeedScriptInjector.buildSetDanmakuVisibleScript(visible), null)
                     },
                     onSelectQuality = { index ->
@@ -399,7 +398,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onPause() {
         super.onPause()
-        CookieManager.getInstance().flush()
+        lifecycleScope.launch(Dispatchers.IO) {
+            runCatching { CookieManager.getInstance().flush() }
+        }
         webView.onPause()
     }
 
@@ -422,6 +423,9 @@ class MainActivity : ComponentActivity() {
             // Suppress Android WebView's native long-press selection / popup menu on video areas
             // while still allowing long-press paste inside editable text fields.
             isHapticFeedbackEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+            isVerticalScrollBarEnabled = false
+            isHorizontalScrollBarEnabled = false
             setOnLongClickListener { view ->
                 val hit = (view as? WebView)?.hitTestResult
                 val isEditable = hit?.type == WebView.HitTestResult.EDIT_TEXT_TYPE
@@ -430,6 +434,7 @@ class MainActivity : ComponentActivity() {
             settings.apply {
                 javaScriptEnabled = true
                 domStorageEnabled = true
+                cacheMode = WebSettings.LOAD_DEFAULT
                 mediaPlaybackRequiresUserGesture = false
                 useWideViewPort = true
                 loadWithOverviewMode = true
@@ -452,10 +457,10 @@ class MainActivity : ComponentActivity() {
             addJavascriptInterface(
                 BiliWebBridge { state ->
                     runOnUiThread {
-                        uiState = uiState.copy(
-                            mediaState = state,
-                            pageTitle = if (state.videoTitle.isNotBlank()) state.videoTitle else uiState.pageTitle
-                        )
+                        mediaState = state
+                        if (state.videoTitle.isNotBlank() && state.videoTitle != uiState.pageTitle) {
+                            uiState = uiState.copy(pageTitle = state.videoTitle)
+                        }
                         handleLocalPlaybackMemory(state)
                     }
                 },
@@ -499,11 +504,13 @@ class MainActivity : ComponentActivity() {
 
             webChromeClient = object : WebChromeClient() {
                 override fun onProgressChanged(view: WebView?, newProgress: Int) {
-                    uiState = uiState.copy(loadProgress = newProgress)
+                    if (newProgress != uiState.loadProgress) {
+                        uiState = uiState.copy(loadProgress = newProgress)
+                    }
                 }
 
                 override fun onReceivedTitle(view: WebView?, title: String?) {
-                    if (!title.isNullOrBlank()) {
+                    if (!title.isNullOrBlank() && title != uiState.pageTitle) {
                         uiState = uiState.copy(pageTitle = title)
                     }
                 }
@@ -515,7 +522,7 @@ class MainActivity : ComponentActivity() {
                         return
                     }
                     customViewCallback = callback
-                    val portraitVideo = uiState.mediaState.isPortraitVideo
+                    val portraitVideo = mediaState.isPortraitVideo
                     uiState = uiState.copy(
                         isFullscreen = true,
                         isPortraitFullscreen = portraitVideo,
@@ -898,7 +905,9 @@ class MainActivity : ComponentActivity() {
         if (loggedIn != uiState.isLoggedIn) {
             uiState = uiState.copy(isLoggedIn = loggedIn)
             if (loggedIn) {
-                cm.flush()
+                lifecycleScope.launch(Dispatchers.IO) {
+                    runCatching { cm.flush() }
+                }
             }
         }
     }
@@ -916,7 +925,7 @@ class MainActivity : ComponentActivity() {
         loadUrl("https://passport.bilibili.com/login?gourl=$encoded")
     }
 
-    private fun handleLocalPlaybackMemory(state: com.bilispeed.app.web.MediaPlaybackState) {
+    private fun handleLocalPlaybackMemory(state: MediaPlaybackState) {
         if (!uiState.rememberPlaybackProgress || !state.hasVideo || state.duration < PlaybackHistoryStore.MIN_DURATION_SEC) {
             return
         }
