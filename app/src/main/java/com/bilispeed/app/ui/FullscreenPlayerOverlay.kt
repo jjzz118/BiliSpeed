@@ -94,6 +94,7 @@ import com.bilispeed.app.ui.components.SunIcon
 import com.bilispeed.app.ui.components.VolumeIcon
 import com.bilispeed.app.ui.theme.BiliCyan
 import com.bilispeed.app.ui.theme.BiliPink
+import com.bilispeed.app.web.ChapterOption
 import com.bilispeed.app.web.EpisodeOption
 import com.bilispeed.app.web.MediaPlaybackState
 import com.bilispeed.app.web.PlayerDisplayConfig
@@ -124,7 +125,8 @@ private enum class FullscreenModal {
     QUALITY,
     SUBTITLE,
     DANMAKU,
-    EPISODE
+    EPISODE,
+    CHAPTER
 }
 
 @Composable
@@ -192,6 +194,7 @@ fun CustomFullscreenPlayerOverlay(
     var sliderDragSeconds by remember { mutableDoubleStateOf(0.0) }
     var sliderDragStartSeconds by remember { mutableDoubleStateOf(0.0) }
     var isSnappedToAnchor by remember { mutableStateOf(false) }
+    var lastScrubChapterIdx by remember { mutableIntStateOf(-1) }
 
     // Bilibili-native playback memory:
     // Keeps an anchor dot right on the seekbar at your original spot (preserved across repeated backward scrubs),
@@ -552,6 +555,9 @@ fun CustomFullscreenPlayerOverlay(
                 when (dragMode) {
                     DragGestureMode.SEEK -> {
                         val sign = if (seekDeltaPreview >= 0) "+" else ""
+                        val previewChapter = mediaState.activeChapterIndexAt(seekPreviewTime)
+                            .takeIf { it >= 0 }
+                            ?.let { mediaState.chapters.getOrNull(it) }
                         Column(
                             modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
@@ -569,6 +575,17 @@ fun CustomFullscreenPlayerOverlay(
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold
                             )
+                            if (previewChapter != null) {
+                                Text(
+                                    text = previewChapter.title,
+                                    color = BiliCyan,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.widthIn(max = 220.dp)
+                                )
+                            }
                         }
                     }
                     DragGestureMode.BRIGHTNESS -> {
@@ -870,29 +887,99 @@ fun CustomFullscreenPlayerOverlay(
                     .padding(horizontal = 20.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                // Bilibili-native anchor strip right above the left side of the seekbar
-                val currentAnchor = anchorTime
-                if (currentAnchor != null) {
-                    BiliAnchorReturnStrip(
-                        anchorSeconds = currentAnchor,
-                        snapped = isSnappedToAnchor,
-                        onJump = {
-                            interactionTick++
-                            jumpBackToAnchor()
-                        },
-                        onDismiss = {
-                            interactionTick++
-                            clearAnchor()
-                        }
-                    )
-                }
-
-                // Bilibili-native custom seekbar with buffered progress, visible anchor dot & magnetic snap
+                // Bilibili-native custom seekbar with buffered progress, chapter ticks, visible anchor dot & magnetic snap
                 val duration = mediaState.duration.coerceAtLeast(1.0)
                 val displayTime = if (isScrubbingSlider) sliderDragSeconds else mediaState.currentTime.coerceIn(0.0, duration)
                 val sliderFraction = (displayTime / duration).toFloat().coerceIn(0f, 1f)
                 val bufferedFraction = (mediaState.bufferedEnd / duration).toFloat().coerceIn(0f, 1f)
                 val anchorFraction = anchorTime?.let { (it / duration).toFloat().coerceIn(0f, 1f) }
+                val chapterFractions = remember(mediaState.chapters, duration) {
+                    if (mediaState.chapters.size <= 1 || duration <= 1.0) {
+                        emptyList()
+                    } else {
+                        mediaState.chapters.mapNotNull { ch ->
+                            if (ch.startSec > 1.0 && ch.startSec < duration - 1.0) {
+                                (ch.startSec / duration).toFloat().coerceIn(0.01f, 0.99f)
+                            } else {
+                                null
+                            }
+                        }
+                    }
+                }
+                val activeChapterIdx = mediaState.activeChapterIndexAt(displayTime)
+                val activeChapter = if (activeChapterIdx >= 0) mediaState.chapters.getOrNull(activeChapterIdx) else null
+
+                // Top info strip above seekbar: Left = Anchor return strip, Right = Live Chapter pill
+                val currentAnchor = anchorTime
+                if (currentAnchor != null || activeChapter != null) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        if (currentAnchor != null) {
+                            BiliAnchorReturnStrip(
+                                anchorSeconds = currentAnchor,
+                                snapped = isSnappedToAnchor,
+                                onJump = {
+                                    interactionTick++
+                                    jumpBackToAnchor()
+                                },
+                                onDismiss = {
+                                    interactionTick++
+                                    clearAnchor()
+                                }
+                            )
+                        } else {
+                            Spacer(modifier = Modifier.width(1.dp))
+                        }
+
+                        if (activeChapter != null) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = Color(0xCC151822),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (isScrubbingSlider) BiliCyan.copy(alpha = 0.8f) else Color(0x28FFFFFF)
+                                ),
+                                modifier = Modifier
+                                    .widthIn(max = 220.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable {
+                                        interactionTick++
+                                        activeModal = FullscreenModal.CHAPTER
+                                    }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Text(
+                                        text = "章节",
+                                        color = BiliCyan,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = activeChapter.title,
+                                        color = Color.White.copy(alpha = 0.94f),
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                    Text(
+                                        text = "▾",
+                                        color = Color.White.copy(alpha = 0.65f),
+                                        fontSize = 11.sp
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -909,21 +996,29 @@ fun CustomFullscreenPlayerOverlay(
                         progress = sliderFraction,
                         buffered = bufferedFraction,
                         anchorFraction = anchorFraction,
+                        chapterFractions = chapterFractions,
                         isDragging = isScrubbingSlider,
                         isSnappedToAnchor = isSnappedToAnchor,
                         onScrubStart = { frac, snapped ->
                             sliderDragStartSeconds = mediaState.currentTime
                             isScrubbingSlider = true
                             isSnappedToAnchor = snapped
-                            sliderDragSeconds = if (snapped && anchorTime != null) anchorTime!! else frac * duration
+                            val nextSec = if (snapped && anchorTime != null) anchorTime!! else frac * duration
+                            sliderDragSeconds = nextSec
+                            lastScrubChapterIdx = mediaState.activeChapterIndexAt(nextSec)
                             interactionTick++
                         },
                         onScrubMove = { frac, snapped ->
-                            if (snapped && !isSnappedToAnchor) {
+                            val nextSec = if (snapped && anchorTime != null) anchorTime!! else frac * duration
+                            val nextChapIdx = mediaState.activeChapterIndexAt(nextSec)
+                            if ((snapped && !isSnappedToAnchor) ||
+                                (nextChapIdx >= 0 && lastScrubChapterIdx >= 0 && nextChapIdx != lastScrubChapterIdx)
+                            ) {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             }
+                            lastScrubChapterIdx = nextChapIdx
                             isSnappedToAnchor = snapped
-                            sliderDragSeconds = if (snapped && anchorTime != null) anchorTime!! else frac * duration
+                            sliderDragSeconds = nextSec
                             interactionTick++
                         },
                         onScrubEnd = { frac, snapped ->
@@ -931,6 +1026,7 @@ fun CustomFullscreenPlayerOverlay(
                             seekWithMemory(sliderDragStartSeconds, targetSec)
                             isScrubbingSlider = false
                             isSnappedToAnchor = false
+                            lastScrubChapterIdx = -1
                             interactionTick++
                         },
                         modifier = Modifier
@@ -1347,6 +1443,36 @@ fun CustomFullscreenPlayerOverlay(
                 onDismiss = { activeModal = FullscreenModal.NONE }
             )
         }
+
+        // 12. In-Fullscreen Chapter Picker Modal (Bilibili viewpoint chapters with auto-scroll & jump-back memory)
+        AnimatedVisibility(
+            visible = activeModal == FullscreenModal.CHAPTER,
+            enter = fadeIn(tween(185, easing = FsEaseOut)),
+            exit = fadeOut(tween(140, easing = FsEaseIn))
+        ) {
+            ChapterPickerModal(
+                chapters = mediaState.chapters,
+                activeIndex = mediaState.activeChapterIndexAt(mediaState.currentTime),
+                drawerModifier = Modifier.animateEnterExit(
+                    enter = scaleIn(
+                        initialScale = 0.92f,
+                        transformOrigin = TransformOrigin(1.0f, 0.8f),
+                        animationSpec = tween(200, easing = FsEaseOut)
+                    ),
+                    exit = scaleOut(
+                        targetScale = 0.93f,
+                        transformOrigin = TransformOrigin(1.0f, 0.8f),
+                        animationSpec = tween(145, easing = FsEaseIn)
+                    )
+                ),
+                onSelect = { chapter ->
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    seekWithMemory(mediaState.currentTime, chapter.startSec)
+                    activeModal = FullscreenModal.NONE
+                },
+                onDismiss = { activeModal = FullscreenModal.NONE }
+            )
+        }
     }
 }
 
@@ -1606,6 +1732,127 @@ private fun SubtitleStyleSlider(
                 .fillMaxWidth()
                 .height(28.dp)
         )
+    }
+}
+
+@Composable
+private fun ChapterPickerModal(
+    chapters: List<ChapterOption>,
+    activeIndex: Int,
+    drawerModifier: Modifier = Modifier,
+    onSelect: (ChapterOption) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val initialIndex = (activeIndex - 2).coerceAtLeast(0)
+    val listState = rememberLazyListState(initialFirstVisibleItemIndex = initialIndex)
+
+    LaunchedEffect(activeIndex, chapters.size) {
+        if (activeIndex >= 0) {
+            withFrameNanos { }
+            listState.scrollToItem((activeIndex - 2).coerceAtLeast(0))
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.40f))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onDismiss
+            ),
+        contentAlignment = Alignment.CenterEnd
+    ) {
+        Surface(
+            color = Color(0xEB151822),
+            border = BorderStroke(1.dp, Color(0x28FFFFFF)),
+            modifier = drawerModifier
+                .fillMaxHeight()
+                .width(276.dp)
+                .displayCutoutPadding()
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {}
+                )
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "视频章节 (${chapters.size})",
+                        color = Color.White,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    if (activeIndex >= 0) {
+                        Text(
+                            text = "第 ${activeIndex + 1} 章",
+                            color = BiliCyan,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(chapters, key = { it.index }) { ch ->
+                        val isActive = ch.index == activeIndex
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (isActive) BiliCyan.copy(alpha = 0.24f) else Color(0x18FFFFFF),
+                            border = if (isActive) BorderStroke(1.dp, BiliCyan) else null,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { onSelect(ch) }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(9.dp)
+                            ) {
+                                Text(
+                                    text = formatTime(ch.startSec),
+                                    color = if (isActive) BiliCyan else Color.White.copy(alpha = 0.62f),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = ch.title,
+                                    color = if (isActive) BiliCyan else Color.White,
+                                    fontSize = 13.sp,
+                                    fontWeight = if (isActive) FontWeight.Bold else FontWeight.Normal,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                if (isActive) {
+                                    Text(
+                                        text = "当前",
+                                        color = BiliCyan,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -2427,6 +2674,7 @@ private fun BiliNativeSeekBar(
     progress: Float,
     buffered: Float,
     anchorFraction: Float?,
+    chapterFractions: List<Float> = emptyList(),
     isDragging: Boolean,
     isSnappedToAnchor: Boolean,
     onScrubStart: (fraction: Float, snapped: Boolean) -> Unit,
@@ -2513,6 +2761,22 @@ private fun BiliNativeSeekBar(
                     strokeWidth = trackH,
                     cap = StrokeCap.Round
                 )
+            }
+
+            // Bilibili-native chapter divider ticks along the seekbar
+            if (chapterFractions.isNotEmpty()) {
+                val tickHalfH = (trackH * 0.85f).coerceAtLeast(3.dp.toPx())
+                val tickW = 1.8.dp.toPx()
+                for (cf in chapterFractions) {
+                    val cx = startX + span * cf.coerceIn(0.01f, 0.99f)
+                    drawLine(
+                        color = Color(0xE60B0D14),
+                        start = Offset(cx, centerY - tickHalfH),
+                        end = Offset(cx, centerY + tickHalfH),
+                        strokeWidth = tickW,
+                        cap = StrokeCap.Round
+                    )
+                }
             }
 
             // Bilibili-native anchor dot marking previous watch position

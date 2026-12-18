@@ -20,6 +20,12 @@ data class EpisodeOption(
     val active: Boolean
 )
 
+data class ChapterOption(
+    val index: Int,
+    val startSec: Double,
+    val title: String
+)
+
 data class MediaPlaybackState(
     val hasVideo: Boolean = false,
     val isPlaying: Boolean = false,
@@ -40,10 +46,24 @@ data class MediaPlaybackState(
     val currentSubtitleLabel: String = "",
     val subtitles: List<SubtitleOption> = emptyList(),
     val hasNextEpisode: Boolean = false,
-    val episodes: List<EpisodeOption> = emptyList()
+    val episodes: List<EpisodeOption> = emptyList(),
+    val chapters: List<ChapterOption> = emptyList()
 ) {
     val isPortraitVideo: Boolean
         get() = videoWidth > 0 && videoHeight > videoWidth
+
+    fun activeChapterIndexAt(seconds: Double): Int {
+        if (chapters.isEmpty()) return -1
+        var matched = 0
+        for (i in chapters.indices) {
+            if (chapters[i].startSec <= seconds + 0.5) {
+                matched = i
+            } else {
+                break
+            }
+        }
+        return matched
+    }
 }
 
 class BiliWebBridge(
@@ -70,7 +90,8 @@ class BiliWebBridge(
         currentSubtitleLabel: String,
         subtitlesSerialized: String,
         hasNextEpisode: Boolean,
-        episodesSerialized: String
+        episodesSerialized: String,
+        chaptersSerialized: String
     ) {
         val qualities = parseOptions(qualitiesSerialized) { idx, label, active ->
             QualityOption(idx, label, active)
@@ -81,6 +102,7 @@ class BiliWebBridge(
         val episodes = parseOptions(episodesSerialized) { idx, label, active ->
             EpisodeOption(idx, label, active)
         }
+        val chapters = parseChapters(chaptersSerialized)
         onStateUpdate(
             MediaPlaybackState(
                 hasVideo = hasVideo,
@@ -102,9 +124,33 @@ class BiliWebBridge(
                 currentSubtitleLabel = currentSubtitleLabel.trim(),
                 subtitles = subtitles,
                 hasNextEpisode = hasNextEpisode || episodes.size > 1,
-                episodes = episodes
+                episodes = episodes,
+                chapters = chapters
             )
         )
+    }
+
+    companion object {
+        fun parseChapters(serialized: String): List<ChapterOption> {
+            if (serialized.isBlank()) return emptyList()
+            val raw = serialized.split("||").mapNotNull { entry ->
+                val parts = entry.split("::")
+                if (parts.size < 2) return@mapNotNull null
+                val startSec = parts[0].toDoubleOrNull() ?: return@mapNotNull null
+                val title = parts[1].trim()
+                if (!startSec.isFinite() || startSec < 0.0 || title.isEmpty()) return@mapNotNull null
+                startSec to title
+            }.sortedBy { it.first }
+
+            val deduped = mutableListOf<ChapterOption>()
+            for ((sec, title) in raw) {
+                if (deduped.isNotEmpty() && kotlin.math.abs(deduped.last().startSec - sec) < 0.5) {
+                    continue
+                }
+                deduped.add(ChapterOption(index = deduped.size, startSec = sec, title = title))
+            }
+            return deduped
+        }
     }
 
     private fun <T> parseOptions(

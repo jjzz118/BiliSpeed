@@ -449,6 +449,84 @@ object SpeedScriptInjector {
                         return h > 0 ? (h + ':' + mm + ':' + ss) : (mm + ':' + ss);
                     }
 
+                    function parseTimestampToSeconds(raw) {
+                        if (!raw) return -1;
+                        var m = /(?:(\d{1,2}):)?(\d{1,2}):(\d{2})/.exec(String(raw));
+                        if (!m) return -1;
+                        var h = m[1] ? parseInt(m[1], 10) : 0;
+                        var min = parseInt(m[2], 10) || 0;
+                        var sec = parseInt(m[3], 10) || 0;
+                        return h * 3600 + min * 60 + sec;
+                    }
+
+                    function readChapterInfo() {
+                        var items = [];
+                        try {
+                            var urlKey = location.pathname + location.search;
+                            var vpBtn = document.querySelector('.bpx-player-ctrl-viewpoint');
+                            var nodes = document.querySelectorAll('.bpx-player-ctrl-viewpoint-menu-item');
+                            if (vpBtn && nodes.length === 0 && window.__biliSpeedVpProbedUrl !== urlKey) {
+                                window.__biliSpeedVpProbedUrl = urlKey;
+                                vpBtn.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }));
+                                nodes = document.querySelectorAll('.bpx-player-ctrl-viewpoint-menu-item');
+                            }
+
+                            var limit = Math.min(nodes.length, 80);
+                            for (var i = 0; i < limit; i++) {
+                                var n = nodes[i];
+                                var sec = -1;
+                                var attrFrom = n.getAttribute('data-from') || n.getAttribute('data-time');
+                                if (attrFrom !== null && attrFrom !== '' && !isNaN(Number(attrFrom))) {
+                                    sec = Number(attrFrom);
+                                }
+                                var timeEl = n.querySelector(
+                                    '.bpx-player-ctrl-viewpoint-menu-item-time, .bpx-player-ctrl-viewpoint-menu-item-info, [class*="viewpoint"][class*="time"]'
+                                );
+                                var rawTimeText = timeEl ? (timeEl.textContent || '') : (n.textContent || '');
+                                if (sec < 0) {
+                                    sec = parseTimestampToSeconds(rawTimeText);
+                                }
+                                var titleEl = n.querySelector(
+                                    '.bpx-player-ctrl-viewpoint-menu-item-content, .bpx-player-ctrl-viewpoint-menu-item-title, [class*="viewpoint"][class*="content"]'
+                                );
+                                var title = titleEl
+                                    ? (titleEl.textContent || '')
+                                    : (n.textContent || '').replace(/(?:\d{1,2}:)?\d{1,2}:\d{2}/g, '');
+                                title = title.replace(/\s+/g, ' ').replace(/\|\||::/g, '').trim().slice(0, 44);
+                                if (sec >= 0 && title) {
+                                    items.push(Math.round(sec) + '::' + title);
+                                }
+                            }
+
+                            // Fallback: read from player JS API view_points if DOM menu hasn't mounted yet
+                            if (items.length === 0 && window.player) {
+                                var vps = null;
+                                try {
+                                    if (typeof window.player.getManifest === 'function') {
+                                        var mf = window.player.getManifest();
+                                        if (mf && Array.isArray(mf.view_points)) vps = mf.view_points;
+                                    }
+                                    if (!vps && Array.isArray(window.player.viewPoints)) {
+                                        vps = window.player.viewPoints;
+                                    }
+                                } catch (_) {}
+                                if (vps && vps.length > 0) {
+                                    var vLimit = Math.min(vps.length, 80);
+                                    for (var v = 0; v < vLimit; v++) {
+                                        var vp = vps[v];
+                                        if (!vp) continue;
+                                        var fromSec = Number(vp.from);
+                                        var content = String(vp.content || vp.title || '').replace(/\s+/g, ' ').replace(/\|\||::/g, '').trim().slice(0, 44);
+                                        if (!isNaN(fromSec) && fromSec >= 0 && content) {
+                                            items.push(Math.round(fromSec) + '::' + content);
+                                        }
+                                    }
+                                }
+                            }
+                        } catch (_) {}
+                        return items.join('||');
+                    }
+
                     function readLiveVideoTitle() {
                         try {
                             var el = document.querySelector('.video-title, h1.video-title, .mediainfo_mediaTitle__Zyiqh');
@@ -484,6 +562,7 @@ object SpeedScriptInjector {
                                 var qInfo = readQualityInfo();
                                 var sInfo = readSubtitleInfo();
                                 var eInfo = readEpisodeInfo();
+                                var chaptersSerialized = readChapterInfo();
                                 var liveTitle = readLiveVideoTitle();
                                 // Keep portrait boost HUD live timestamp updated while holding
                                 if (window.__biliSpeedBoosting && !window.__biliSpeedNativeFsActive) {
@@ -512,11 +591,12 @@ object SpeedScriptInjector {
                                     sInfo.currentLabel,
                                     sInfo.serialized,
                                     eInfo.hasNext,
-                                    eInfo.serialized
+                                    eInfo.serialized,
+                                    chaptersSerialized
                                 );
                             } else {
                                 window.BiliSpeedBridge.onMediaState(
-                                    false, false, false, 1.0, 0, 0, 0, 0, 0, 0, '', true, '', '', false, false, '', '', false, ''
+                                    false, false, false, 1.0, 0, 0, 0, 0, 0, 0, '', true, '', '', false, false, '', '', false, '', ''
                                 );
                             }
                         } catch (_) {}
