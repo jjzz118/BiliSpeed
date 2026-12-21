@@ -39,7 +39,10 @@ import com.bilispeed.app.update.AppUpdater
 import com.bilispeed.app.update.ReleaseInfo
 import com.bilispeed.app.update.UpdateCheckResult
 import com.bilispeed.app.util.BiliUrlParser
+import com.bilispeed.app.web.BiliAccountDanmakuApi
 import com.bilispeed.app.web.BiliWebBridge
+import com.bilispeed.app.web.CloudDanmakuResult
+import com.bilispeed.app.web.CloudDanmakuRule
 import com.bilispeed.app.web.MediaPlaybackState
 import com.bilispeed.app.web.PlayerDisplayConfig
 import com.bilispeed.app.web.SpeedScriptInjector
@@ -233,6 +236,15 @@ class MainActivity : ComponentActivity() {
                     },
                     onUpdateDisplayConfig = { next ->
                         updateDisplayConfig(next)
+                    },
+                    onRefreshCloudDanmakuRules = {
+                        refreshCloudDanmakuRules(force = true)
+                    },
+                    onAddCloudDanmakuRules = { raw ->
+                        addCloudDanmakuRules(raw)
+                    },
+                    onDeleteCloudDanmakuRule = { rule ->
+                        deleteCloudDanmakuRule(rule)
                     },
                     onFsControlsVisibleChange = { visible ->
                         webView.evaluateJavascript(SpeedScriptInjector.buildSetFsControlsVisibleScript(visible), null)
@@ -710,6 +722,19 @@ class MainActivity : ComponentActivity() {
         pushSpeedConfigToPage()
     }
 
+    private fun effectiveDisplayConfigForPage(): PlayerDisplayConfig {
+        val base = uiState.displayConfig
+        val localList = if (base.danmakuBlockKeywordsEnabled) base.danmakuBlockKeywords else emptyList()
+        val cloudList = uiState.cloudDanmakuRules
+            .filter { it.isKeywordOrRegex }
+            .map { it.displayText }
+        val merged = SpeedPrefs.sanitizeDanmakuKeywords(localList + cloudList)
+        return base.copy(
+            danmakuBlockKeywordsEnabled = merged.isNotEmpty(),
+            danmakuBlockKeywords = merged
+        )
+    }
+
     private fun injectSpeedScript(view: WebView?) {
         view?.evaluateJavascript(
             SpeedScriptInjector.buildInitAndApplyScript(
@@ -719,7 +744,7 @@ class MainActivity : ComponentActivity() {
                 lockSpeed = uiState.lockSpeed,
                 preservePitch = uiState.preservePitch,
                 blockAppPrompts = uiState.blockAppPrompts,
-                display = uiState.displayConfig
+                display = effectiveDisplayConfigForPage()
             ),
             null
         )
@@ -734,7 +759,7 @@ class MainActivity : ComponentActivity() {
                 lockSpeed = uiState.lockSpeed,
                 preservePitch = uiState.preservePitch,
                 blockAppPrompts = uiState.blockAppPrompts,
-                display = uiState.displayConfig
+                display = effectiveDisplayConfigForPage()
             ),
             null
         )
@@ -906,17 +931,131 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun readBilibiliCookieHeader(): String {
+        val cm = CookieManager.getInstance()
+        val www = cm.getCookie("https://www.bilibili.com").orEmpty()
+        if (www.contains("SESSDATA=")) return www
+        val api = cm.getCookie("https://api.bilibili.com").orEmpty()
+        if (api.contains("SESSDATA=")) return api
+        return cm.getCookie("https://m.bilibili.com").orEmpty()
+    }
+
+    private fun refreshCloudDanmakuRules(force: Boolean = false) {
+        if (!uiState.isLoggedIn) {
+            uiState = uiState.copy(
+                cloudDanmakuRules = emptyList(),
+                cloudDanmakuLoading = false,
+                cloudDanmakuStatus = null
+            )
+            return
+        }
+        if (uiState.cloudDanmakuLoading && !force) return
+        val cookie = readBilibiliCookieHeader()
+        if (!cookie.contains("SESSDATA=")) {
+            uiState = uiState.copy(cloudDanmakuStatus = "未检测到登录凭证，请重新登录")
+            return
+        }
+        uiState = uiState.copy(cloudDanmakuLoading = true, cloudDanmakuStatus = null)
+        lifecycleScope.launch {
+            when (val res = BiliAccountDanmakuApi.fetchRules(cookie)) {
+                is CloudDanmakuResult.Success -> {
+                    uiState = uiState.copy(
+                        cloudDanmakuRules = res.value,
+                        cloudDanmakuLoading = false,
+                        cloudDanmakuStatus = null
+                    )
+                    pushSpeedConfigToPage()
+                }
+                is CloudDanmakuResult.Error -> {
+                    uiState = uiState.copy(
+                        cloudDanmakuLoading = false,
+                        cloudDanmakuStatus = res.message
+                    )
+                }
+            }
+        }
+    }
+
+    private fun addCloudDanmakuRules(rawInput: String) {
+        val items = SpeedPrefs.parseDanmakuKeywordsInput(rawInput)
+        if (items.isEmpty()) return
+        val cookie = readBilibiliCookieHeader()
+        if (!cookie.contains("SESSDATA=")) {
+            uiState = uiState.copy(cloudDanmakuStatus = "请先登录 B 站账号后再同步至云端")
+            return
+        }
+        uiState = uiState.copy(cloudDanmakuLoading = true, cloudDanmakuStatus = null)
+        lifecycleScope.launch {
+            var lastError: String? = null
+            for (item in items) {
+                when (val res = BiliAccountDanmakuApi.addRule(cookie, item)) {
+                    is CloudDanmakuResult.Success -> Unit
+                    is CloudDanmakuResult.Error -> lastError = res.message
+                }
+            }
+            when (val fetched = BiliAccountDanmakuApi.fetchRules(cookie)) {
+                is CloudDanmakuResult.Success -> {
+                    uiState = uiState.copy(
+                        cloudDanmakuRules = fetched.value,
+                        cloudDanmakuLoading = false,
+                        cloudDanmakuStatus = lastError
+                    )
+                    pushSpeedConfigToPage()
+                }
+                is CloudDanmakuResult.Error -> {
+                    uiState = uiState.copy(
+                        cloudDanmakuLoading = false,
+                        cloudDanmakuStatus = lastError ?: fetched.message
+                    )
+                }
+            }
+        }
+    }
+
+    private fun deleteCloudDanmakuRule(rule: CloudDanmakuRule) {
+        val cookie = readBilibiliCookieHeader()
+        if (!cookie.contains("SESSDATA=")) {
+            uiState = uiState.copy(cloudDanmakuStatus = "请先登录 B 站账号")
+            return
+        }
+        uiState = uiState.copy(cloudDanmakuLoading = true, cloudDanmakuStatus = null)
+        lifecycleScope.launch {
+            when (val res = BiliAccountDanmakuApi.deleteRule(cookie, rule.id)) {
+                is CloudDanmakuResult.Success -> {
+                    val remaining = uiState.cloudDanmakuRules.filterNot { it.id == rule.id }
+                    uiState = uiState.copy(
+                        cloudDanmakuRules = remaining,
+                        cloudDanmakuLoading = false,
+                        cloudDanmakuStatus = null
+                    )
+                    pushSpeedConfigToPage()
+                }
+                is CloudDanmakuResult.Error -> {
+                    uiState = uiState.copy(
+                        cloudDanmakuLoading = false,
+                        cloudDanmakuStatus = res.message
+                    )
+                }
+            }
+        }
+    }
+
     private fun refreshLoginState() {
         val cm = CookieManager.getInstance()
         val cookies = cm.getCookie("https://www.bilibili.com").orEmpty() +
             ";" + cm.getCookie("https://m.bilibili.com").orEmpty()
         val loggedIn = cookies.contains("SESSDATA=")
         if (loggedIn != uiState.isLoggedIn) {
-            uiState = uiState.copy(isLoggedIn = loggedIn)
+            uiState = uiState.copy(
+                isLoggedIn = loggedIn,
+                cloudDanmakuRules = if (loggedIn) uiState.cloudDanmakuRules else emptyList(),
+                cloudDanmakuStatus = if (loggedIn) uiState.cloudDanmakuStatus else null
+            )
             if (loggedIn) {
                 lifecycleScope.launch(Dispatchers.IO) {
                     runCatching { cm.flush() }
                 }
+                refreshCloudDanmakuRules(force = true)
             }
         }
     }
@@ -1089,7 +1228,13 @@ class MainActivity : ComponentActivity() {
         cm.removeAllCookies {
             cm.flush()
             runOnUiThread {
-                uiState = uiState.copy(isLoggedIn = false)
+                uiState = uiState.copy(
+                    isLoggedIn = false,
+                    cloudDanmakuRules = emptyList(),
+                    cloudDanmakuLoading = false,
+                    cloudDanmakuStatus = null
+                )
+                pushSpeedConfigToPage()
                 webView.reload()
             }
         }

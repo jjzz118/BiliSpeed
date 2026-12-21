@@ -105,6 +105,7 @@ import com.bilispeed.app.ui.components.VolumeIcon
 import com.bilispeed.app.ui.theme.BiliCyan
 import com.bilispeed.app.ui.theme.BiliPink
 import com.bilispeed.app.web.ChapterOption
+import com.bilispeed.app.web.CloudDanmakuRule
 import com.bilispeed.app.web.EpisodeOption
 import com.bilispeed.app.web.MediaPlaybackState
 import com.bilispeed.app.web.PlayerDisplayConfig
@@ -150,6 +151,10 @@ fun CustomFullscreenPlayerOverlay(
     zoneDoubleTapSeek: Boolean,
     autoNextEpisode: Boolean,
     isPortraitFullscreen: Boolean,
+    isLoggedIn: Boolean = false,
+    cloudDanmakuRules: List<CloudDanmakuRule> = emptyList(),
+    cloudDanmakuLoading: Boolean = false,
+    cloudDanmakuStatus: String? = null,
     resumePromptSec: Double?,
     displayConfig: PlayerDisplayConfig,
     getBrightness: () -> Float,
@@ -170,6 +175,9 @@ fun CustomFullscreenPlayerOverlay(
     onSelectQuality: (Int) -> Unit,
     onSelectSubtitle: (Int) -> Unit,
     onUpdateDisplayConfig: (PlayerDisplayConfig) -> Unit,
+    onRefreshCloudDanmakuRules: () -> Unit = {},
+    onAddCloudDanmakuRules: (String) -> Unit = {},
+    onDeleteCloudDanmakuRule: (CloudDanmakuRule) -> Unit = {},
     onControlsVisibleChange: (Boolean) -> Unit,
     onSelectEpisode: (Int) -> Unit,
     onNextEpisode: () -> Unit
@@ -327,6 +335,13 @@ fun CustomFullscreenPlayerOverlay(
     val barsVisible = controlsVisible && !isLocked && activeModal == FullscreenModal.NONE
     LaunchedEffect(barsVisible) {
         onControlsVisibleChange(barsVisible)
+    }
+
+    // Auto-fetch user's Bilibili cloud danmaku rules when opening the Danmaku drawer
+    LaunchedEffect(activeModal, isLoggedIn) {
+        if (activeModal == FullscreenModal.DANMAKU && isLoggedIn && cloudDanmakuRules.isEmpty() && !cloudDanmakuLoading) {
+            onRefreshCloudDanmakuRules()
+        }
     }
 
     // Auto-hide controls after 3.5s of inactivity when playing
@@ -1444,6 +1459,10 @@ fun CustomFullscreenPlayerOverlay(
             DanmakuSettingsModal(
                 danmakuEnabled = mediaState.danmakuVisible,
                 displayConfig = displayConfig,
+                isLoggedIn = isLoggedIn,
+                cloudDanmakuRules = cloudDanmakuRules,
+                cloudDanmakuLoading = cloudDanmakuLoading,
+                cloudDanmakuStatus = cloudDanmakuStatus,
                 drawerModifier = Modifier.animateEnterExit(
                     enter = scaleIn(
                         initialScale = 0.92f,
@@ -1458,6 +1477,9 @@ fun CustomFullscreenPlayerOverlay(
                 ),
                 onToggleDanmaku = onToggleDanmaku,
                 onUpdateDisplayConfig = onUpdateDisplayConfig,
+                onRefreshCloudRules = onRefreshCloudDanmakuRules,
+                onAddCloudRules = onAddCloudDanmakuRules,
+                onDeleteCloudRule = onDeleteCloudDanmakuRule,
                 onDismiss = { activeModal = FullscreenModal.NONE }
             )
         }
@@ -2156,23 +2178,41 @@ private fun DanmakuSplitCapsule(
 private fun DanmakuSettingsModal(
     danmakuEnabled: Boolean,
     displayConfig: PlayerDisplayConfig,
+    isLoggedIn: Boolean,
+    cloudDanmakuRules: List<CloudDanmakuRule>,
+    cloudDanmakuLoading: Boolean,
+    cloudDanmakuStatus: String?,
     drawerModifier: Modifier = Modifier,
     onToggleDanmaku: (Boolean) -> Unit,
     onUpdateDisplayConfig: (PlayerDisplayConfig) -> Unit,
+    onRefreshCloudRules: () -> Unit,
+    onAddCloudRules: (String) -> Unit,
+    onDeleteCloudRule: (CloudDanmakuRule) -> Unit,
     onDismiss: () -> Unit
 ) {
     var keywordDraft by remember { mutableStateOf("") }
+    var saveToCloud by remember(isLoggedIn) { mutableStateOf(isLoggedIn) }
+    val cloudTextRules = remember(cloudDanmakuRules) {
+        cloudDanmakuRules.filter { it.isKeywordOrRegex }
+    }
+    val cloudUserRuleCount = remember(cloudDanmakuRules) {
+        cloudDanmakuRules.count { it.isUserRule }
+    }
 
     fun submitKeywordDraft() {
         val parsed = SpeedPrefs.parseDanmakuKeywordsInput(keywordDraft)
         if (parsed.isEmpty()) return
-        val merged = SpeedPrefs.sanitizeDanmakuKeywords(displayConfig.danmakuBlockKeywords + parsed)
-        onUpdateDisplayConfig(
-            displayConfig.copy(
-                danmakuBlockKeywordsEnabled = true,
-                danmakuBlockKeywords = merged
+        if (isLoggedIn && saveToCloud) {
+            onAddCloudRules(keywordDraft)
+        } else {
+            val merged = SpeedPrefs.sanitizeDanmakuKeywords(displayConfig.danmakuBlockKeywords + parsed)
+            onUpdateDisplayConfig(
+                displayConfig.copy(
+                    danmakuBlockKeywordsEnabled = true,
+                    danmakuBlockKeywords = merged
+                )
             )
-        )
+        }
         keywordDraft = ""
     }
 
@@ -2407,7 +2447,217 @@ private fun DanmakuSettingsModal(
 
                 HorizontalDivider(color = Color(0x24FFFFFF))
 
-                // Custom Danmaku Blocked Keywords (works locally + stacks with logged-in Bilibili cloud blocklist)
+                // 1) Bilibili Account Cloud Blocked Keywords
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "B 站账号屏蔽词 (${cloudTextRules.size})",
+                        color = BiliCyan,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    if (isLoggedIn) {
+                        Text(
+                            text = if (cloudDanmakuLoading) "同步中..." else "刷新",
+                            color = BiliCyan,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable(enabled = !cloudDanmakuLoading, onClick = onRefreshCloudRules)
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+
+                if (!isLoggedIn) {
+                    Text(
+                        text = "登录 B 站账号后可同步查看并增删账号云端屏蔽词。",
+                        color = Color.White.copy(alpha = 0.56f),
+                        fontSize = 11.sp,
+                        lineHeight = 15.sp
+                    )
+                } else {
+                    if (!cloudDanmakuStatus.isNullOrBlank()) {
+                        Text(
+                            text = cloudDanmakuStatus,
+                            color = BiliPink,
+                            fontSize = 11.sp,
+                            lineHeight = 15.sp
+                        )
+                    } else if (cloudTextRules.isEmpty() && !cloudDanmakuLoading) {
+                        Text(
+                            text = if (cloudUserRuleCount > 0) {
+                                "暂无云端关键词（已屏蔽 $cloudUserRuleCount 位用户）"
+                            } else {
+                                "当前账号暂无云端屏蔽词"
+                            },
+                            color = Color.White.copy(alpha = 0.56f),
+                            fontSize = 11.sp
+                        )
+                    }
+
+                    if (cloudTextRules.isNotEmpty()) {
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            cloudTextRules.forEach { rule ->
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = BiliCyan.copy(alpha = 0.20f),
+                                    border = BorderStroke(1.dp, BiliCyan.copy(alpha = 0.65f)),
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable(enabled = !cloudDanmakuLoading) {
+                                            onDeleteCloudRule(rule)
+                                        }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Text(
+                                            text = rule.displayText,
+                                            color = Color.White,
+                                            fontSize = 11.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.widthIn(max = 180.dp)
+                                        )
+                                        Text(
+                                            text = "×",
+                                            color = BiliCyan,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        if (cloudUserRuleCount > 0) {
+                            Text(
+                                text = "另含 $cloudUserRuleCount 条账号屏蔽用户规则",
+                                color = Color.White.copy(alpha = 0.52f),
+                                fontSize = 10.sp
+                            )
+                        }
+                    }
+
+                    // Target selector: sync to Bilibili cloud vs local-only
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(7.dp),
+                            color = if (saveToCloud) BiliCyan.copy(alpha = 0.25f) else Color(0x18FFFFFF),
+                            border = if (saveToCloud) BorderStroke(1.dp, BiliCyan) else null,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(28.dp)
+                                .clip(RoundedCornerShape(7.dp))
+                                .clickable { saveToCloud = true }
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = "同步至 B 站账号",
+                                    color = if (saveToCloud) BiliCyan else Color.White.copy(alpha = 0.72f),
+                                    fontSize = 11.sp,
+                                    fontWeight = if (saveToCloud) FontWeight.Bold else FontWeight.Normal
+                                )
+                            }
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(7.dp),
+                            color = if (!saveToCloud) BiliPink.copy(alpha = 0.25f) else Color(0x18FFFFFF),
+                            border = if (!saveToCloud) BorderStroke(1.dp, BiliPink) else null,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(28.dp)
+                                .clip(RoundedCornerShape(7.dp))
+                                .clickable { saveToCloud = false }
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = "仅存本机",
+                                    color = if (!saveToCloud) BiliPink else Color.White.copy(alpha = 0.72f),
+                                    fontSize = 11.sp,
+                                    fontWeight = if (!saveToCloud) FontWeight.Bold else FontWeight.Normal
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Shared input row for cloud or local keyword addition
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(9.dp),
+                        color = Color(0x20FFFFFF),
+                        border = BorderStroke(1.dp, Color(0x30FFFFFF)),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(34.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 10.dp),
+                            contentAlignment = Alignment.CenterStart
+                        ) {
+                            if (keywordDraft.isEmpty()) {
+                                Text(
+                                    text = if (isLoggedIn && saveToCloud) "输入屏蔽词（同步到账号）" else "输入屏蔽词或 /正则/",
+                                    color = Color.White.copy(alpha = 0.45f),
+                                    fontSize = 11.sp,
+                                    maxLines = 1
+                                )
+                            }
+                            BasicTextField(
+                                value = keywordDraft,
+                                onValueChange = { keywordDraft = it },
+                                singleLine = true,
+                                textStyle = TextStyle(color = Color.White, fontSize = 12.sp),
+                                cursorBrush = SolidColor(if (isLoggedIn && saveToCloud) BiliCyan else BiliPink),
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                                keyboardActions = KeyboardActions(onDone = { submitKeywordDraft() }),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(9.dp),
+                        color = if (isLoggedIn && saveToCloud) BiliCyan else BiliPink,
+                        modifier = Modifier
+                            .height(34.dp)
+                            .clip(RoundedCornerShape(9.dp))
+                            .clickable(enabled = !cloudDanmakuLoading) { submitKeywordDraft() }
+                    ) {
+                        Box(
+                            modifier = Modifier.padding(horizontal = 12.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "添加",
+                                color = Color.White,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+
+                // 2) Local Additional Blocked Keywords
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -2418,9 +2668,9 @@ private fun DanmakuSettingsModal(
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(
-                            text = "屏蔽词 (${displayConfig.danmakuBlockKeywords.size})",
+                            text = "本机追加屏蔽词 (${displayConfig.danmakuBlockKeywords.size})",
                             color = Color.White,
-                            fontSize = 13.sp,
+                            fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold
                         )
                         if (displayConfig.danmakuBlockKeywords.isNotEmpty()) {
@@ -2449,67 +2699,6 @@ private fun DanmakuSettingsModal(
                             uncheckedTrackColor = Color(0x44FFFFFF)
                         )
                     )
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Surface(
-                        shape = RoundedCornerShape(9.dp),
-                        color = Color(0x20FFFFFF),
-                        border = BorderStroke(1.dp, Color(0x30FFFFFF)),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(34.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(horizontal = 10.dp),
-                            contentAlignment = Alignment.CenterStart
-                        ) {
-                            if (keywordDraft.isEmpty()) {
-                                Text(
-                                    text = "输入屏蔽词或 /正则/",
-                                    color = Color.White.copy(alpha = 0.45f),
-                                    fontSize = 12.sp,
-                                    maxLines = 1
-                                )
-                            }
-                            BasicTextField(
-                                value = keywordDraft,
-                                onValueChange = { keywordDraft = it },
-                                singleLine = true,
-                                textStyle = TextStyle(color = Color.White, fontSize = 12.sp),
-                                cursorBrush = SolidColor(BiliPink),
-                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                                keyboardActions = KeyboardActions(onDone = { submitKeywordDraft() }),
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(9.dp),
-                        color = BiliPink,
-                        modifier = Modifier
-                            .height(34.dp)
-                            .clip(RoundedCornerShape(9.dp))
-                            .clickable { submitKeywordDraft() }
-                    ) {
-                        Box(
-                            modifier = Modifier.padding(horizontal = 12.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = "添加",
-                                color = Color.White,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                    }
                 }
 
                 if (displayConfig.danmakuBlockKeywords.isNotEmpty()) {
@@ -2570,7 +2759,7 @@ private fun DanmakuSettingsModal(
                 }
 
                 Text(
-                    text = "支持逗号批量添加或 /正则/；未登录可用，已登录时与 B 站账号云端屏蔽词叠加生效。",
+                    text = "支持逗号批量添加或 /正则/；点标签即可删除。",
                     color = Color.White.copy(alpha = 0.52f),
                     fontSize = 10.sp,
                     lineHeight = 14.sp

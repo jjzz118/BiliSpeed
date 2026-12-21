@@ -102,6 +102,7 @@ import com.bilispeed.app.ui.theme.BiliCyan
 import com.bilispeed.app.ui.theme.BiliPink
 import com.bilispeed.app.ui.theme.LocalBiliColors
 import com.bilispeed.app.update.ReleaseInfo
+import com.bilispeed.app.web.CloudDanmakuRule
 import com.bilispeed.app.web.MediaPlaybackState
 import com.bilispeed.app.web.PlayerDisplayConfig
 import java.io.File
@@ -162,7 +163,10 @@ data class PlayerUiState(
     val immersiveMode: Boolean = false,
     val resumePromptSec: Double? = null,
     val webCacheSizeText: String = "",
-    val cacheClearNotice: String? = null
+    val cacheClearNotice: String? = null,
+    val cloudDanmakuRules: List<CloudDanmakuRule> = emptyList(),
+    val cloudDanmakuLoading: Boolean = false,
+    val cloudDanmakuStatus: String? = null
 )
 
 private val SmoothEaseOut = CubicBezierEasing(0.22f, 1.0f, 0.36f, 1.0f)
@@ -193,6 +197,9 @@ fun BiliSpeedScreen(
     onSelectQuality: (Int) -> Unit,
     onSelectSubtitle: (Int) -> Unit,
     onUpdateDisplayConfig: (PlayerDisplayConfig) -> Unit,
+    onRefreshCloudDanmakuRules: () -> Unit,
+    onAddCloudDanmakuRules: (String) -> Unit,
+    onDeleteCloudDanmakuRule: (CloudDanmakuRule) -> Unit,
     onFsControlsVisibleChange: (Boolean) -> Unit,
     onSelectEpisode: (Int) -> Unit,
     onNextEpisode: () -> Unit,
@@ -264,6 +271,7 @@ fun BiliSpeedScreen(
                     onClickAccount = {
                         if (uiState.isLoggedIn) {
                             onRefreshCacheSize()
+                            if (uiState.cloudDanmakuRules.isEmpty()) onRefreshCloudDanmakuRules()
                             showSettingsSheet = true
                         } else {
                             onOpenLogin()
@@ -271,6 +279,7 @@ fun BiliSpeedScreen(
                     },
                     onOpenSettings = {
                         onRefreshCacheSize()
+                        if (uiState.isLoggedIn && uiState.cloudDanmakuRules.isEmpty()) onRefreshCloudDanmakuRules()
                         showSettingsSheet = true
                     }
                 )
@@ -476,6 +485,9 @@ fun BiliSpeedScreen(
                     onSelectQuality = onSelectQuality,
                     onSelectSubtitle = onSelectSubtitle,
                     onUpdateDisplayConfig = onUpdateDisplayConfig,
+                    onRefreshCloudDanmakuRules = onRefreshCloudDanmakuRules,
+                    onAddCloudDanmakuRules = onAddCloudDanmakuRules,
+                    onDeleteCloudDanmakuRule = onDeleteCloudDanmakuRule,
                     onControlsVisibleChange = onFsControlsVisibleChange,
                     onSelectEpisode = onSelectEpisode,
                     onNextEpisode = onNextEpisode
@@ -533,6 +545,9 @@ fun BiliSpeedScreen(
                 onToggleAutoNextEpisode = onToggleAutoNextEpisode,
                 onToggleRememberPlayback = onToggleRememberPlayback,
                 onUpdateDisplayConfig = onUpdateDisplayConfig,
+                onRefreshCloudDanmakuRules = onRefreshCloudDanmakuRules,
+                onAddCloudDanmakuRules = onAddCloudDanmakuRules,
+                onDeleteCloudDanmakuRule = onDeleteCloudDanmakuRule,
                 onClearWebCache = onClearWebCache,
                 onUpdateSourceChange = onUpdateSourceChange,
                 onDownloadProxyChange = onDownloadProxyChange,
@@ -700,6 +715,9 @@ private fun FullscreenOverlayHost(
     onSelectQuality: (Int) -> Unit,
     onSelectSubtitle: (Int) -> Unit,
     onUpdateDisplayConfig: (PlayerDisplayConfig) -> Unit,
+    onRefreshCloudDanmakuRules: () -> Unit,
+    onAddCloudDanmakuRules: (String) -> Unit,
+    onDeleteCloudDanmakuRule: (CloudDanmakuRule) -> Unit,
     onControlsVisibleChange: (Boolean) -> Unit,
     onSelectEpisode: (Int) -> Unit,
     onNextEpisode: () -> Unit
@@ -716,6 +734,10 @@ private fun FullscreenOverlayHost(
         zoneDoubleTapSeek = uiState.zoneDoubleTapSeek,
         autoNextEpisode = uiState.autoNextEpisode,
         isPortraitFullscreen = uiState.isPortraitFullscreen,
+        isLoggedIn = uiState.isLoggedIn,
+        cloudDanmakuRules = uiState.cloudDanmakuRules,
+        cloudDanmakuLoading = uiState.cloudDanmakuLoading,
+        cloudDanmakuStatus = uiState.cloudDanmakuStatus,
         resumePromptSec = uiState.resumePromptSec,
         displayConfig = uiState.displayConfig,
         getBrightness = getBrightness,
@@ -736,6 +758,9 @@ private fun FullscreenOverlayHost(
         onSelectQuality = onSelectQuality,
         onSelectSubtitle = onSelectSubtitle,
         onUpdateDisplayConfig = onUpdateDisplayConfig,
+        onRefreshCloudDanmakuRules = onRefreshCloudDanmakuRules,
+        onAddCloudDanmakuRules = onAddCloudDanmakuRules,
+        onDeleteCloudDanmakuRule = onDeleteCloudDanmakuRule,
         onControlsVisibleChange = onControlsVisibleChange,
         onSelectEpisode = onSelectEpisode,
         onNextEpisode = onNextEpisode
@@ -1087,6 +1112,9 @@ private fun SettingsSheetContent(
     onToggleAutoNextEpisode: (Boolean) -> Unit,
     onToggleRememberPlayback: (Boolean) -> Unit,
     onUpdateDisplayConfig: (PlayerDisplayConfig) -> Unit,
+    onRefreshCloudDanmakuRules: () -> Unit,
+    onAddCloudDanmakuRules: (String) -> Unit,
+    onDeleteCloudDanmakuRule: (CloudDanmakuRule) -> Unit,
     onClearWebCache: () -> Unit,
     onUpdateSourceChange: (String) -> Unit,
     onDownloadProxyChange: (String) -> Unit,
@@ -1308,32 +1336,131 @@ private fun SettingsSheetContent(
             )
         }
 
-        // Card 4a: Danmaku Blocked Keywords Manager
+        // Card 4a: Danmaku Blocked Keywords Manager (Bilibili Account Cloud + Local)
         SheetCard {
             var keywordInput by remember { mutableStateOf("") }
+            var saveToCloud by remember(uiState.isLoggedIn) { mutableStateOf(uiState.isLoggedIn) }
             val cfg = uiState.displayConfig
+            val cloudTextRules = remember(uiState.cloudDanmakuRules) {
+                uiState.cloudDanmakuRules.filter { it.isKeywordOrRegex }
+            }
+            val cloudUserRuleCount = remember(uiState.cloudDanmakuRules) {
+                uiState.cloudDanmakuRules.count { it.isUserRule }
+            }
 
-            fun addKeywords() {
+            fun submitKeywords() {
                 val parsed = SpeedPrefs.parseDanmakuKeywordsInput(keywordInput)
                 if (parsed.isEmpty()) return
-                val merged = SpeedPrefs.sanitizeDanmakuKeywords(cfg.danmakuBlockKeywords + parsed)
-                onUpdateDisplayConfig(
-                    cfg.copy(
-                        danmakuBlockKeywordsEnabled = true,
-                        danmakuBlockKeywords = merged
+                if (uiState.isLoggedIn && saveToCloud) {
+                    onAddCloudDanmakuRules(keywordInput)
+                } else {
+                    val merged = SpeedPrefs.sanitizeDanmakuKeywords(cfg.danmakuBlockKeywords + parsed)
+                    onUpdateDisplayConfig(
+                        cfg.copy(
+                            danmakuBlockKeywordsEnabled = true,
+                            danmakuBlockKeywords = merged
+                        )
                     )
-                )
+                }
                 keywordInput = ""
             }
 
-            SettingSwitchRow(
-                title = "弹幕屏蔽词过滤 (${cfg.danmakuBlockKeywords.size})",
-                subtitle = "支持逗号批量添加与 /正则/，与已登录 B 站云端屏蔽词叠加生效",
-                checked = cfg.danmakuBlockKeywordsEnabled,
-                onCheckedChange = { enabled ->
-                    onUpdateDisplayConfig(cfg.copy(danmakuBlockKeywordsEnabled = enabled))
+            // Bilibili Account Cloud Blocklist Section
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "B 站账号云端屏蔽词 (${cloudTextRules.size})",
+                        color = BiliCyan,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = when {
+                            !uiState.isLoggedIn -> "登录 B 站账号后可同步查看并管理账号屏蔽词"
+                            uiState.cloudDanmakuLoading -> "正在同步 B 站账号屏蔽词..."
+                            !uiState.cloudDanmakuStatus.isNullOrBlank() -> uiState.cloudDanmakuStatus
+                            cloudUserRuleCount > 0 -> "已同步账号屏蔽词（另含 $cloudUserRuleCount 条屏蔽用户）"
+                            cloudTextRules.isEmpty() -> "当前 B 站账号暂无云端关键词屏蔽规则"
+                            else -> "点标签可从 B 站账号删除，支持逗号批量添加与 /正则/"
+                        },
+                        color = if (!uiState.cloudDanmakuStatus.isNullOrBlank()) BiliPink else colors.textSecondary,
+                        fontSize = 11.sp
+                    )
                 }
-            )
+                if (uiState.isLoggedIn) {
+                    SmallGlassChip(
+                        label = if (uiState.cloudDanmakuLoading) "同步中" else "刷新",
+                        accent = true,
+                        onClick = onRefreshCloudDanmakuRules
+                    )
+                }
+            }
+
+            if (uiState.isLoggedIn && cloudTextRules.isNotEmpty()) {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    cloudTextRules.forEach { rule ->
+                        Surface(
+                            shape = RoundedCornerShape(9.dp),
+                            color = colors.cyanSoft,
+                            border = BorderStroke(1.dp, BiliCyan.copy(alpha = 0.6f)),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(9.dp))
+                                .clickable(enabled = !uiState.cloudDanmakuLoading) {
+                                    onDeleteCloudDanmakuRule(rule)
+                                }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Text(
+                                    text = rule.displayText,
+                                    color = colors.textPrimary,
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.widthIn(max = 200.dp)
+                                )
+                                Text(
+                                    text = "×",
+                                    color = BiliCyan,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (uiState.isLoggedIn) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    SegmentedModeButton(
+                        label = "添加到 B 站账号",
+                        selected = saveToCloud,
+                        onClick = { saveToCloud = true },
+                        modifier = Modifier.weight(1f)
+                    )
+                    SegmentedModeButton(
+                        label = "仅存本机",
+                        selected = !saveToCloud,
+                        onClick = { saveToCloud = false },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1343,21 +1470,40 @@ private fun SettingsSheetContent(
                 OutlinedTextField(
                     value = keywordInput,
                     onValueChange = { keywordInput = it },
-                    placeholder = { Text("输入剧透词或 /正则/", fontSize = 12.sp) },
+                    placeholder = {
+                        Text(
+                            text = if (uiState.isLoggedIn && saveToCloud) "输入屏蔽词或 /正则/（同步至 B 站）" else "输入本地屏蔽词或 /正则/",
+                            fontSize = 12.sp
+                        )
+                    },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                    keyboardActions = KeyboardActions(onDone = { addKeywords() }),
+                    keyboardActions = KeyboardActions(onDone = { submitKeywords() }),
                     modifier = Modifier.weight(1f)
                 )
                 Button(
-                    onClick = { addKeywords() },
-                    colors = ButtonDefaults.buttonColors(containerColor = BiliPink),
+                    onClick = { submitKeywords() },
+                    enabled = !uiState.cloudDanmakuLoading,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (uiState.isLoggedIn && saveToCloud) BiliCyan else BiliPink
+                    ),
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                     modifier = Modifier.height(48.dp)
                 ) {
                     Text("添加", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
+
+            HorizontalDivider(color = colors.borderSubtle, thickness = 0.5.dp)
+
+            SettingSwitchRow(
+                title = "本机追加屏蔽词 (${cfg.danmakuBlockKeywords.size})",
+                subtitle = "仅存本机，未登录也生效，与账号云端屏蔽词叠加",
+                checked = cfg.danmakuBlockKeywordsEnabled,
+                onCheckedChange = { enabled ->
+                    onUpdateDisplayConfig(cfg.copy(danmakuBlockKeywordsEnabled = enabled))
+                }
+            )
 
             if (cfg.danmakuBlockKeywords.isNotEmpty()) {
                 FlowRow(
@@ -1411,7 +1557,7 @@ private fun SettingsSheetContent(
                     horizontalArrangement = Arrangement.End
                 ) {
                     Text(
-                        text = "清空全部屏蔽词",
+                        text = "清空本机屏蔽词",
                         color = colors.textSecondary,
                         fontSize = 11.sp,
                         modifier = Modifier
