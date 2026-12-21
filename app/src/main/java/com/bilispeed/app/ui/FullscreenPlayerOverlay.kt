@@ -25,6 +25,8 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.displayCutoutPadding
@@ -32,6 +34,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -42,6 +45,9 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Slider
@@ -71,6 +77,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -79,7 +86,9 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -2142,6 +2151,7 @@ private fun DanmakuSplitCapsule(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun DanmakuSettingsModal(
     danmakuEnabled: Boolean,
@@ -2151,6 +2161,21 @@ private fun DanmakuSettingsModal(
     onUpdateDisplayConfig: (PlayerDisplayConfig) -> Unit,
     onDismiss: () -> Unit
 ) {
+    var keywordDraft by remember { mutableStateOf("") }
+
+    fun submitKeywordDraft() {
+        val parsed = SpeedPrefs.parseDanmakuKeywordsInput(keywordDraft)
+        if (parsed.isEmpty()) return
+        val merged = SpeedPrefs.sanitizeDanmakuKeywords(displayConfig.danmakuBlockKeywords + parsed)
+        onUpdateDisplayConfig(
+            displayConfig.copy(
+                danmakuBlockKeywordsEnabled = true,
+                danmakuBlockKeywords = merged
+            )
+        )
+        keywordDraft = ""
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -2167,8 +2192,9 @@ private fun DanmakuSettingsModal(
             border = BorderStroke(1.dp, Color(0x28FFFFFF)),
             modifier = drawerModifier
                 .fillMaxHeight()
-                .width(272.dp)
+                .width(288.dp)
                 .displayCutoutPadding()
+                .imePadding()
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -2378,6 +2404,177 @@ private fun DanmakuSettingsModal(
                         }
                     )
                 }
+
+                HorizontalDivider(color = Color(0x24FFFFFF))
+
+                // Custom Danmaku Blocked Keywords (works locally + stacks with logged-in Bilibili cloud blocklist)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "屏蔽词 (${displayConfig.danmakuBlockKeywords.size})",
+                            color = Color.White,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        if (displayConfig.danmakuBlockKeywords.isNotEmpty()) {
+                            Text(
+                                text = "清空",
+                                color = Color.White.copy(alpha = 0.65f),
+                                fontSize = 11.sp,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .clickable {
+                                        onUpdateDisplayConfig(displayConfig.copy(danmakuBlockKeywords = emptyList()))
+                                    }
+                                    .padding(horizontal = 5.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                    Switch(
+                        checked = displayConfig.danmakuBlockKeywordsEnabled,
+                        onCheckedChange = { enabled ->
+                            onUpdateDisplayConfig(displayConfig.copy(danmakuBlockKeywordsEnabled = enabled))
+                        },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color.White,
+                            checkedTrackColor = BiliPink,
+                            uncheckedThumbColor = Color.White,
+                            uncheckedTrackColor = Color(0x44FFFFFF)
+                        )
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(9.dp),
+                        color = Color(0x20FFFFFF),
+                        border = BorderStroke(1.dp, Color(0x30FFFFFF)),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(34.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 10.dp),
+                            contentAlignment = Alignment.CenterStart
+                        ) {
+                            if (keywordDraft.isEmpty()) {
+                                Text(
+                                    text = "输入屏蔽词或 /正则/",
+                                    color = Color.White.copy(alpha = 0.45f),
+                                    fontSize = 12.sp,
+                                    maxLines = 1
+                                )
+                            }
+                            BasicTextField(
+                                value = keywordDraft,
+                                onValueChange = { keywordDraft = it },
+                                singleLine = true,
+                                textStyle = TextStyle(color = Color.White, fontSize = 12.sp),
+                                cursorBrush = SolidColor(BiliPink),
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                                keyboardActions = KeyboardActions(onDone = { submitKeywordDraft() }),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(9.dp),
+                        color = BiliPink,
+                        modifier = Modifier
+                            .height(34.dp)
+                            .clip(RoundedCornerShape(9.dp))
+                            .clickable { submitKeywordDraft() }
+                    ) {
+                        Box(
+                            modifier = Modifier.padding(horizontal = 12.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "添加",
+                                color = Color.White,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+
+                if (displayConfig.danmakuBlockKeywords.isNotEmpty()) {
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        displayConfig.danmakuBlockKeywords.forEach { kw ->
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (displayConfig.danmakuBlockKeywordsEnabled) {
+                                    BiliPink.copy(alpha = 0.22f)
+                                } else {
+                                    Color(0x18FFFFFF)
+                                },
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (displayConfig.danmakuBlockKeywordsEnabled) {
+                                        BiliPink.copy(alpha = 0.65f)
+                                    } else {
+                                        Color(0x28FFFFFF)
+                                    }
+                                ),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable {
+                                        onUpdateDisplayConfig(
+                                            displayConfig.copy(
+                                                danmakuBlockKeywords = displayConfig.danmakuBlockKeywords.filterNot { it == kw }
+                                            )
+                                        )
+                                    }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = kw,
+                                        color = if (displayConfig.danmakuBlockKeywordsEnabled) Color.White else Color.White.copy(alpha = 0.55f),
+                                        fontSize = 11.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.widthIn(max = 180.dp)
+                                    )
+                                    Text(
+                                        text = "×",
+                                        color = if (displayConfig.danmakuBlockKeywordsEnabled) BiliPink else Color.White.copy(alpha = 0.5f),
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Text(
+                    text = "支持逗号批量添加或 /正则/；未登录可用，已登录时与 B 站账号云端屏蔽词叠加生效。",
+                    color = Color.White.copy(alpha = 0.52f),
+                    fontSize = 10.sp,
+                    lineHeight = 14.sp
+                )
             }
         }
     }

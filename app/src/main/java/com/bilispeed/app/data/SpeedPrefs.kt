@@ -112,6 +112,21 @@ class SpeedPrefs(context: Context) {
         get() = prefs.getBoolean(KEY_DM_BLOCK_COLOR, false)
         set(value) = prefs.edit().putBoolean(KEY_DM_BLOCK_COLOR, value).apply()
 
+    var danmakuBlockKeywordsEnabled: Boolean
+        get() = prefs.getBoolean(KEY_DM_BLOCK_KEYWORDS_ENABLED, true)
+        set(value) = prefs.edit().putBoolean(KEY_DM_BLOCK_KEYWORDS_ENABLED, value).apply()
+
+    var danmakuBlockKeywords: List<String>
+        get() {
+            val raw = prefs.getString(KEY_DM_BLOCK_KEYWORDS, "").orEmpty()
+            if (raw.isBlank()) return emptyList()
+            return sanitizeDanmakuKeywords(raw.lineSequence().toList())
+        }
+        set(value) {
+            val clean = sanitizeDanmakuKeywords(value)
+            prefs.edit().putString(KEY_DM_BLOCK_KEYWORDS, clean.joinToString("\n")).apply()
+        }
+
     // Optional zone double-tap: left -10s / center play-pause / right +10s
     var zoneDoubleTapSeek: Boolean
         get() = prefs.getBoolean(KEY_ZONE_DOUBLE_TAP_SEEK, false)
@@ -145,6 +160,30 @@ class SpeedPrefs(context: Context) {
         val PRESET_SPEEDS = listOf(1.0f, 1.5f, 2.0f, 2.5f, 3.0f, 3.5f, 4.0f, 5.0f)
         val BOOST_PRESET_SPEEDS = listOf(2.0f, 2.5f, 3.0f, 3.5f, 4.0f, 5.0f, 6.0f)
 
+        const val MAX_DANMAKU_KEYWORDS = 100
+        const val MAX_DANMAKU_KEYWORD_LEN = 40
+
+        fun sanitizeDanmakuKeywords(raw: List<String>): List<String> {
+            val seenLower = HashSet<String>()
+            val out = ArrayList<String>()
+            for (item in raw) {
+                val clean = item.replace('\r', ' ').replace('\n', ' ').trim().take(MAX_DANMAKU_KEYWORD_LEN)
+                if (clean.isEmpty()) continue
+                val key = clean.lowercase()
+                if (seenLower.add(key)) {
+                    out.add(clean)
+                    if (out.size >= MAX_DANMAKU_KEYWORDS) break
+                }
+            }
+            return out
+        }
+
+        fun parseDanmakuKeywordsInput(rawInput: String): List<String> {
+            if (rawInput.isBlank()) return emptyList()
+            val parts = rawInput.split('\n', '\r', ',', '，', ';', '；')
+            return sanitizeDanmakuKeywords(parts)
+        }
+
         private const val KEY_TARGET_SPEED = "target_speed"
         private const val KEY_BOOST_SPEED = "boost_speed"
         private const val KEY_LOCK_SPEED = "lock_speed"
@@ -170,6 +209,8 @@ class SpeedPrefs(context: Context) {
         private const val KEY_DM_BLOCK_BOTTOM = "dm_block_bottom"
         private const val KEY_DM_BLOCK_SCROLL = "dm_block_scroll"
         private const val KEY_DM_BLOCK_COLOR = "dm_block_color"
+        private const val KEY_DM_BLOCK_KEYWORDS_ENABLED = "dm_block_keywords_enabled"
+        private const val KEY_DM_BLOCK_KEYWORDS = "dm_block_keywords"
         private const val KEY_ZONE_DOUBLE_TAP_SEEK = "zone_double_tap_seek"
         private const val KEY_AUTO_NEXT_EPISODE = "auto_next_episode"
         private const val KEY_REMEMBER_PLAYBACK = "remember_playback_progress"

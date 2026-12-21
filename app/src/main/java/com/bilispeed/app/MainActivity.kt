@@ -114,7 +114,9 @@ class MainActivity : ComponentActivity() {
                 danmakuBlockTop = prefs.danmakuBlockTop,
                 danmakuBlockBottom = prefs.danmakuBlockBottom,
                 danmakuBlockScroll = prefs.danmakuBlockScroll,
-                danmakuBlockColor = prefs.danmakuBlockColor
+                danmakuBlockColor = prefs.danmakuBlockColor,
+                danmakuBlockKeywordsEnabled = prefs.danmakuBlockKeywordsEnabled,
+                danmakuBlockKeywords = prefs.danmakuBlockKeywords
             ),
             updateSource = prefs.updateSource,
             downloadProxyPrefix = prefs.downloadProxyPrefix,
@@ -688,7 +690,8 @@ class MainActivity : ComponentActivity() {
             subtitleFontScale = next.subtitleFontScale.coerceIn(0.75f, 1.5f),
             danmakuOpacity = next.danmakuOpacity.coerceIn(0.10f, 1.0f),
             danmakuAreaPercent = next.danmakuAreaPercent.coerceIn(25, 100),
-            danmakuFontScale = next.danmakuFontScale.coerceIn(0.60f, 1.50f)
+            danmakuFontScale = next.danmakuFontScale.coerceIn(0.60f, 1.50f),
+            danmakuBlockKeywords = SpeedPrefs.sanitizeDanmakuKeywords(next.danmakuBlockKeywords)
         )
         prefs.subtitleBottomPx = sanitized.subtitleBottomPx
         prefs.subtitleBgAlpha = sanitized.subtitleBgAlpha
@@ -701,6 +704,8 @@ class MainActivity : ComponentActivity() {
         prefs.danmakuBlockBottom = sanitized.danmakuBlockBottom
         prefs.danmakuBlockScroll = sanitized.danmakuBlockScroll
         prefs.danmakuBlockColor = sanitized.danmakuBlockColor
+        prefs.danmakuBlockKeywordsEnabled = sanitized.danmakuBlockKeywordsEnabled
+        prefs.danmakuBlockKeywords = sanitized.danmakuBlockKeywords
         uiState = uiState.copy(displayConfig = sanitized)
         pushSpeedConfigToPage()
     }

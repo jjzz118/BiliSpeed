@@ -30,6 +30,8 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -41,9 +43,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -75,6 +80,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -526,6 +532,7 @@ fun BiliSpeedScreen(
                 onToggleZoneDoubleTapSeek = onToggleZoneDoubleTapSeek,
                 onToggleAutoNextEpisode = onToggleAutoNextEpisode,
                 onToggleRememberPlayback = onToggleRememberPlayback,
+                onUpdateDisplayConfig = onUpdateDisplayConfig,
                 onClearWebCache = onClearWebCache,
                 onUpdateSourceChange = onUpdateSourceChange,
                 onDownloadProxyChange = onDownloadProxyChange,
@@ -1063,6 +1070,7 @@ private fun SpeedControlSheetContent(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SettingsSheetContent(
     uiState: PlayerUiState,
@@ -1078,6 +1086,7 @@ private fun SettingsSheetContent(
     onToggleZoneDoubleTapSeek: (Boolean) -> Unit,
     onToggleAutoNextEpisode: (Boolean) -> Unit,
     onToggleRememberPlayback: (Boolean) -> Unit,
+    onUpdateDisplayConfig: (PlayerDisplayConfig) -> Unit,
     onClearWebCache: () -> Unit,
     onUpdateSourceChange: (String) -> Unit,
     onDownloadProxyChange: (String) -> Unit,
@@ -1297,6 +1306,123 @@ private fun SettingsSheetContent(
                 checked = uiState.zoneDoubleTapSeek,
                 onCheckedChange = onToggleZoneDoubleTapSeek
             )
+        }
+
+        // Card 4a: Danmaku Blocked Keywords Manager
+        SheetCard {
+            var keywordInput by remember { mutableStateOf("") }
+            val cfg = uiState.displayConfig
+
+            fun addKeywords() {
+                val parsed = SpeedPrefs.parseDanmakuKeywordsInput(keywordInput)
+                if (parsed.isEmpty()) return
+                val merged = SpeedPrefs.sanitizeDanmakuKeywords(cfg.danmakuBlockKeywords + parsed)
+                onUpdateDisplayConfig(
+                    cfg.copy(
+                        danmakuBlockKeywordsEnabled = true,
+                        danmakuBlockKeywords = merged
+                    )
+                )
+                keywordInput = ""
+            }
+
+            SettingSwitchRow(
+                title = "弹幕屏蔽词过滤 (${cfg.danmakuBlockKeywords.size})",
+                subtitle = "支持逗号批量添加与 /正则/，与已登录 B 站云端屏蔽词叠加生效",
+                checked = cfg.danmakuBlockKeywordsEnabled,
+                onCheckedChange = { enabled ->
+                    onUpdateDisplayConfig(cfg.copy(danmakuBlockKeywordsEnabled = enabled))
+                }
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedTextField(
+                    value = keywordInput,
+                    onValueChange = { keywordInput = it },
+                    placeholder = { Text("输入剧透词或 /正则/", fontSize = 12.sp) },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { addKeywords() }),
+                    modifier = Modifier.weight(1f)
+                )
+                Button(
+                    onClick = { addKeywords() },
+                    colors = ButtonDefaults.buttonColors(containerColor = BiliPink),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                    modifier = Modifier.height(48.dp)
+                ) {
+                    Text("添加", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+
+            if (cfg.danmakuBlockKeywords.isNotEmpty()) {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    cfg.danmakuBlockKeywords.forEach { kw ->
+                        Surface(
+                            shape = RoundedCornerShape(9.dp),
+                            color = if (cfg.danmakuBlockKeywordsEnabled) colors.pinkSoft else colors.bgElevated,
+                            border = BorderStroke(
+                                1.dp,
+                                if (cfg.danmakuBlockKeywordsEnabled) BiliPink.copy(alpha = 0.6f) else colors.borderSubtle
+                            ),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(9.dp))
+                                .clickable {
+                                    onUpdateDisplayConfig(
+                                        cfg.copy(
+                                            danmakuBlockKeywords = cfg.danmakuBlockKeywords.filterNot { it == kw }
+                                        )
+                                    )
+                                }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Text(
+                                    text = kw,
+                                    color = if (cfg.danmakuBlockKeywordsEnabled) colors.textPrimary else colors.textSecondary,
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.widthIn(max = 200.dp)
+                                )
+                                Text(
+                                    text = "×",
+                                    color = if (cfg.danmakuBlockKeywordsEnabled) BiliPink else colors.textSecondary,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    Text(
+                        text = "清空全部屏蔽词",
+                        color = colors.textSecondary,
+                        fontSize = 11.sp,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable {
+                                onUpdateDisplayConfig(cfg.copy(danmakuBlockKeywords = emptyList()))
+                            }
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
+            }
         }
 
         // Card 4b: Storage & WebView Cache Cleaner (keeps Bilibili login cookies intact)
