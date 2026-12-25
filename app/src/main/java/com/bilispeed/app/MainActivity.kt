@@ -1,9 +1,11 @@
 package com.bilispeed.app
 
 import android.annotation.SuppressLint
+import android.content.BroadcastReceiver
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ActivityInfo
 import android.media.AudioManager
 import android.os.Bundle
@@ -24,6 +26,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -84,10 +87,26 @@ class MainActivity : ComponentActivity() {
 
     private var uiState by mutableStateOf(PlayerUiState())
     private var mediaState by mutableStateOf(MediaPlaybackState())
+    private var noisyReceiverRegistered = false
+
+    // Automatically pause playback if wired headset is unplugged or Bluetooth earbuds disconnect
+    private val audioBecomingNoisyReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY &&
+                mediaState.hasVideo &&
+                mediaState.isPlaying
+            ) {
+                mediaState = mediaState.copy(isPlaying = false)
+                webView.evaluateJavascript(SpeedScriptInjector.buildPauseAllMediaScript(), null)
+            }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        // Hardware volume keys always control media volume (never ringtone) while in BiliSpeed
+        volumeControlStream = AudioManager.STREAM_MUSIC
 
         prefs = SpeedPrefs(this)
         historyStore = PlaybackHistoryStore(this)
@@ -104,6 +123,7 @@ class MainActivity : ComponentActivity() {
             zoneDoubleTapSeek = prefs.zoneDoubleTapSeek,
             autoNextEpisode = prefs.autoNextEpisode,
             rememberPlaybackProgress = prefs.rememberPlaybackProgress,
+            backgroundAudioEnabled = prefs.backgroundAudioEnabled,
             themeMode = prefs.themeMode,
             fullscreenBadgeMode = prefs.fullscreenBadgeMode,
             displayConfig = PlayerDisplayConfig(
@@ -114,6 +134,8 @@ class MainActivity : ComponentActivity() {
                 danmakuOpacity = prefs.danmakuOpacity,
                 danmakuAreaPercent = prefs.danmakuAreaPercent,
                 danmakuFontScale = prefs.danmakuFontScale,
+                danmakuSpeedScale = prefs.danmakuSpeedScale,
+                danmakuAvoidSubtitle = prefs.danmakuAvoidSubtitle,
                 danmakuBlockTop = prefs.danmakuBlockTop,
                 danmakuBlockBottom = prefs.danmakuBlockBottom,
                 danmakuBlockScroll = prefs.danmakuBlockScroll,
@@ -129,6 +151,13 @@ class MainActivity : ComponentActivity() {
         applyKeepScreenOn(uiState.keepScreenOn)
         webView = createConfiguredWebView()
         refreshLoginState()
+        ContextCompat.registerReceiver(
+            this,
+            audioBecomingNoisyReceiver,
+            IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
+        noisyReceiverRegistered = true
 
         onBackPressedDispatcher.addCallback(
             this,
@@ -309,6 +338,10 @@ class MainActivity : ComponentActivity() {
                             resumePromptSec = if (enabled) uiState.resumePromptSec else null
                         )
                     },
+                    onToggleBackgroundAudio = { enabled ->
+                        prefs.backgroundAudioEnabled = enabled
+                        uiState = uiState.copy(backgroundAudioEnabled = enabled)
+                    },
                     onRefreshCacheSize = { refreshWebCacheSize() },
                     onClearWebCache = { clearWebCacheKeepingCookies() },
                     onAcceptClipboardUrl = {
@@ -419,10 +452,24 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch(Dispatchers.IO) {
             runCatching { CookieManager.getInstance().flush() }
         }
-        webView.onPause()
+        val keepAudioInBg = uiState.backgroundAudioEnabled && mediaState.hasVideo && mediaState.isPlaying
+        if (keepAudioInBg) {
+            // Keep WebView media pipeline running in background / screen-off when opted in
+            webView.postDelayed({
+                if (uiState.backgroundAudioEnabled && mediaState.hasVideo && mediaState.isPlaying) {
+                    webView.evaluateJavascript(SpeedScriptInjector.buildKeepBackgroundPlaybackScript(), null)
+                }
+            }, 220L)
+        } else {
+            webView.onPause()
+        }
     }
 
     override fun onDestroy() {
+        if (noisyReceiverRegistered) {
+            runCatching { unregisterReceiver(audioBecomingNoisyReceiver) }
+            noisyReceiverRegistered = false
+        }
         updateDownloadJob?.cancel()
         if (uiState.isFullscreen) {
             customViewCallback?.onCustomViewHidden()
@@ -703,6 +750,7 @@ class MainActivity : ComponentActivity() {
             danmakuOpacity = next.danmakuOpacity.coerceIn(0.10f, 1.0f),
             danmakuAreaPercent = next.danmakuAreaPercent.coerceIn(25, 100),
             danmakuFontScale = next.danmakuFontScale.coerceIn(0.60f, 1.50f),
+            danmakuSpeedScale = next.danmakuSpeedScale.coerceIn(0.50f, 2.00f),
             danmakuBlockKeywords = SpeedPrefs.sanitizeDanmakuKeywords(next.danmakuBlockKeywords)
         )
         prefs.subtitleBottomPx = sanitized.subtitleBottomPx
@@ -712,6 +760,8 @@ class MainActivity : ComponentActivity() {
         prefs.danmakuOpacity = sanitized.danmakuOpacity
         prefs.danmakuAreaPercent = sanitized.danmakuAreaPercent
         prefs.danmakuFontScale = sanitized.danmakuFontScale
+        prefs.danmakuSpeedScale = sanitized.danmakuSpeedScale
+        prefs.danmakuAvoidSubtitle = sanitized.danmakuAvoidSubtitle
         prefs.danmakuBlockTop = sanitized.danmakuBlockTop
         prefs.danmakuBlockBottom = sanitized.danmakuBlockBottom
         prefs.danmakuBlockScroll = sanitized.danmakuBlockScroll

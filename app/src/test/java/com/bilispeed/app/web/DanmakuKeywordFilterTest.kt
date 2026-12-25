@@ -40,7 +40,7 @@ class DanmakuKeywordFilterTest {
     }
 
     @Test
-    fun buildUpdateConfigScript_includesKeywordConfig() {
+    fun buildUpdateConfigScript_includesKeywordSpeedAndAvoidSubtitleConfig() {
         val script = SpeedScriptInjector.buildUpdateConfigScript(
             speed = 2.0f,
             boostSpeed = 4.0f,
@@ -49,11 +49,22 @@ class DanmakuKeywordFilterTest {
             preservePitch = true,
             blockAppPrompts = true,
             display = PlayerDisplayConfig(
+                danmakuSpeedScale = 1.4f,
+                danmakuAvoidSubtitle = true,
                 danmakuBlockKeywordsEnabled = true,
                 danmakuBlockKeywords = listOf("剧透", "/^刷屏$/")
             )
         )
+        assertTrue(script.contains("dmSpeedScale = 1.40;"))
+        assertTrue(script.contains("dmAvoidSubtitle = true;"))
         assertTrue(script.contains("dmBlockKeywordsEnabled = true;"))
         assertTrue(script.contains("""dmBlockKeywords = ["剧透","/^刷屏$/"];"""))
+
+        val pauseScript = SpeedScriptInjector.buildPauseAllMediaScript()
+        assertTrue(pauseScript.contains(".pause()"))
+        assertTrue(pauseScript.contains("bwp-video"))
+
+        val bgPlayScript = SpeedScriptInjector.buildKeepBackgroundPlaybackScript()
+        assertTrue(bgPlayScript.contains(".play()"))
     }
 }

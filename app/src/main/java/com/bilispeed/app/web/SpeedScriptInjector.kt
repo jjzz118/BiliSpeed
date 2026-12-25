@@ -10,6 +10,8 @@ data class PlayerDisplayConfig(
     val danmakuOpacity: Float = 0.85f,
     val danmakuAreaPercent: Int = 100,
     val danmakuFontScale: Float = 1.0f,
+    val danmakuSpeedScale: Float = 1.0f,
+    val danmakuAvoidSubtitle: Boolean = true,
     val danmakuBlockTop: Boolean = false,
     val danmakuBlockBottom: Boolean = false,
     val danmakuBlockScroll: Boolean = false,
@@ -66,6 +68,7 @@ object SpeedScriptInjector {
         val fontScaleStr = String.format(Locale.US, "%.2f", display.subtitleFontScale)
         val dmOpacityStr = String.format(Locale.US, "%.2f", display.danmakuOpacity)
         val dmFontScaleStr = String.format(Locale.US, "%.2f", display.danmakuFontScale)
+        val dmSpeedScaleStr = String.format(Locale.US, "%.2f", display.danmakuSpeedScale)
         val dmKeywordsJson = encodeJsStringArray(display.danmakuBlockKeywords)
         return """
             (function() {
@@ -84,6 +87,8 @@ object SpeedScriptInjector {
                         dmOpacity: $dmOpacityStr,
                         dmAreaPercent: ${display.danmakuAreaPercent},
                         dmFontScale: $dmFontScaleStr,
+                        dmSpeedScale: $dmSpeedScaleStr,
+                        dmAvoidSubtitle: ${display.danmakuAvoidSubtitle},
                         dmBlockTop: ${display.danmakuBlockTop},
                         dmBlockBottom: ${display.danmakuBlockBottom},
                         dmBlockScroll: ${display.danmakuBlockScroll},
@@ -471,6 +476,9 @@ object SpeedScriptInjector {
                                     enforceOnMedia(media, false);
                                 }
                                 reportState();
+                                if (window.__biliSpeedRescheduleTick) {
+                                    window.__biliSpeedRescheduleTick();
+                                }
                             }, { passive: true });
                         });
                     }
@@ -626,11 +634,29 @@ object SpeedScriptInjector {
                                         hud.textContent = '▶▶ ' + formatSpeedLabel(window.__biliSpeedCfg.boostSpeed) + ' · ' + formatClock(ct);
                                     }
                                 }
+                                var isPlayingNow = !primary.paused && !primary.ended;
+                                var dmEnabledNow = readDanmakuEnabled();
+                                var curRateNow = Number(primary.playbackRate) || 1.0;
+                                // Skip redundant JNI bridge calls when paused and nothing changed (saves CPU & battery)
+                                var pausedSig = (!isPlayingNow && !forceMeta)
+                                    ? [
+                                        1, isEnded ? 1 : 0, curRateNow.toFixed(2), found.count,
+                                        ct.toFixed(1), isFinite(dur) ? dur.toFixed(1) : '0',
+                                        isFinite(bufEnd) ? bufEnd.toFixed(1) : '0',
+                                        Math.round(vw), Math.round(vh), liveTitle, dmEnabledNow ? 1 : 0,
+                                        qInfo.currentLabel, qInfo.serialized, sInfo.hasSub ? 1 : 0,
+                                        sInfo.enabled ? 1 : 0, sInfo.serialized, eInfo.serialized, chaptersSerialized
+                                      ].join('|')
+                                    : null;
+                                if (pausedSig !== null && window.__biliSpeedLastReportSig === pausedSig) {
+                                    return;
+                                }
+                                window.__biliSpeedLastReportSig = pausedSig || ('PLAY|' + nowMs);
                                 window.BiliSpeedBridge.onMediaState(
                                     true,
-                                    !primary.paused && !primary.ended,
+                                    isPlayingNow,
                                     isEnded,
-                                    Number(primary.playbackRate) || 1.0,
+                                    curRateNow,
                                     found.count,
                                     ct,
                                     isFinite(dur) ? dur : 0,
@@ -638,7 +664,7 @@ object SpeedScriptInjector {
                                     Math.round(vw),
                                     Math.round(vh),
                                     liveTitle,
-                                    readDanmakuEnabled(),
+                                    dmEnabledNow,
                                     qInfo.currentLabel,
                                     qInfo.serialized,
                                     sInfo.hasSub,
@@ -650,9 +676,13 @@ object SpeedScriptInjector {
                                     chaptersSerialized
                                 );
                             } else {
-                                window.BiliSpeedBridge.onMediaState(
-                                    false, false, false, 1.0, 0, 0, 0, 0, 0, 0, '', true, '', '', false, false, '', '', false, '', ''
-                                );
+                                // Only notify Android once when transitioning to non-video page (zero homepage bridge wakeups!)
+                                if (forceMeta || window.__biliSpeedLastReportSig !== 'NONE') {
+                                    window.__biliSpeedLastReportSig = 'NONE';
+                                    window.BiliSpeedBridge.onMediaState(
+                                        false, false, false, 1.0, 0, 0, 0, 0, 0, 0, '', true, '', '', false, false, '', '', false, '', ''
+                                    );
+                                }
                             }
                         } catch (_) {}
                     }
@@ -756,10 +786,50 @@ object SpeedScriptInjector {
                         }
                     }
 
-                    function ensureDanmakuKeywordObserver(rules) {
+                    function applyDanmakuSpeedToNode(node, dmSpeed) {
+                        if (!node || node.nodeType !== 1) return;
+                        try {
+                            if (typeof node.getAnimations === 'function') {
+                                var anims = node.getAnimations();
+                                if (anims && anims.length > 0) {
+                                    for (var a = 0; a < anims.length; a++) {
+                                        if (Math.abs((anims[a].playbackRate || 1.0) - dmSpeed) > 0.02) {
+                                            anims[a].playbackRate = dmSpeed;
+                                        }
+                                    }
+                                    return;
+                                }
+                            }
+                            if (Math.abs(dmSpeed - 1.0) > 0.02 || node.dataset.bsBaseDur) {
+                                var baseDur = Number(node.dataset.bsBaseDur);
+                                if (!baseDur || isNaN(baseDur)) {
+                                    var cs = window.getComputedStyle(node);
+                                    var parsed = parseFloat(cs.transitionDuration) || parseFloat(cs.animationDuration) || 0;
+                                    if (parsed > 0.5) {
+                                        baseDur = parsed;
+                                        node.dataset.bsBaseDur = String(baseDur);
+                                    }
+                                }
+                                if (baseDur > 0.5) {
+                                    if (Math.abs(dmSpeed - 1.0) > 0.02) {
+                                        var nextDur = (baseDur / dmSpeed).toFixed(2) + 's';
+                                        node.style.setProperty('transition-duration', nextDur, 'important');
+                                        node.style.setProperty('animation-duration', nextDur, 'important');
+                                    } else {
+                                        node.style.removeProperty('transition-duration');
+                                        node.style.removeProperty('animation-duration');
+                                    }
+                                }
+                            }
+                        } catch (_) {}
+                    }
+
+                    function ensureDanmakuKeywordObserver(rules, dmSpeed) {
                         try {
                             if (!window.MutationObserver) return;
-                            if (!rules || rules.length === 0) {
+                            var needSpeed = typeof dmSpeed === 'number' && Math.abs(dmSpeed - 1.0) > 0.02;
+                            var needKw = !!(rules && rules.length > 0);
+                            if (!needKw && !needSpeed) {
                                 if (window.__biliSpeedDmKwObserver) {
                                     window.__biliSpeedDmKwObserver.disconnect();
                                     window.__biliSpeedDmKwObserver = null;
@@ -777,24 +847,35 @@ object SpeedScriptInjector {
                             }
                             var dmSel = '.bili-danmaku-x-dm, .bili-dm, .b-danmaku, .bpx-player-dm-item';
                             var obs = new MutationObserver(function(mutations) {
-                                var activeRules = compileDanmakuKeywordRules(window.__biliSpeedCfg);
-                                if (!activeRules || activeRules.length === 0) return;
+                                var cfgNow = window.__biliSpeedCfg;
+                                var activeRules = compileDanmakuKeywordRules(cfgNow);
+                                var speedNow = (cfgNow && typeof cfgNow.dmSpeedScale === 'number' && !isNaN(cfgNow.dmSpeedScale))
+                                    ? Math.max(0.50, Math.min(2.00, cfgNow.dmSpeedScale))
+                                    : 1.0;
+                                var hasKw = activeRules && activeRules.length > 0;
+                                var hasSpeed = Math.abs(speedNow - 1.0) > 0.02;
+                                if (!hasKw && !hasSpeed) return;
                                 for (var m = 0; m < mutations.length; m++) {
                                     var rec = mutations[m];
                                     if (rec.type === 'characterData') {
                                         var p = rec.target && rec.target.parentElement;
                                         var dm = p && p.closest ? p.closest(dmSel) : p;
-                                        if (dm) filterDanmakuNodeByKeyword(dm, activeRules);
+                                        if (dm) {
+                                            if (hasKw) filterDanmakuNodeByKeyword(dm, activeRules);
+                                            if (hasSpeed) applyDanmakuSpeedToNode(dm, speedNow);
+                                        }
                                     } else if (rec.addedNodes && rec.addedNodes.length > 0) {
                                         for (var a = 0; a < rec.addedNodes.length; a++) {
                                             var n = rec.addedNodes[a];
                                             if (!n || n.nodeType !== 1) continue;
                                             if (n.matches && n.matches(dmSel)) {
-                                                filterDanmakuNodeByKeyword(n, activeRules);
+                                                if (hasKw) filterDanmakuNodeByKeyword(n, activeRules);
+                                                if (hasSpeed) applyDanmakuSpeedToNode(n, speedNow);
                                             } else if (n.querySelectorAll) {
                                                 var nested = n.querySelectorAll(dmSel);
                                                 for (var k = 0; k < nested.length; k++) {
-                                                    filterDanmakuNodeByKeyword(nested[k], activeRules);
+                                                    if (hasKw) filterDanmakuNodeByKeyword(nested[k], activeRules);
+                                                    if (hasSpeed) applyDanmakuSpeedToNode(nested[k], speedNow);
                                                 }
                                             }
                                         }
@@ -833,6 +914,9 @@ object SpeedScriptInjector {
                             var dmScale = (typeof cfg.dmFontScale === 'number' && !isNaN(cfg.dmFontScale))
                                 ? Math.max(0.60, Math.min(1.50, cfg.dmFontScale))
                                 : 1.0;
+                            var dmSpeed = (typeof cfg.dmSpeedScale === 'number' && !isNaN(cfg.dmSpeedScale))
+                                ? Math.max(0.50, Math.min(2.00, cfg.dmSpeedScale))
+                                : 1.0;
 
                             var outlineShadow = '0 1px 2px rgba(0,0,0,0.88), 0 2px 6px rgba(0,0,0,0.58)';
                             var bgRgba = 'rgba(0, 0, 0, ' + alpha.toFixed(2) + ')';
@@ -840,7 +924,14 @@ object SpeedScriptInjector {
                             var padVal = alpha > 0.02 ? '2px 8px' : '1px 4px';
                             var subFontVw = (2.35 * scale).toFixed(2) + 'vw';
                             var fitMode = cfg.videoFillCover ? 'cover' : 'contain';
-                            var clipBottomPct = Math.max(0, 100 - dmArea);
+                            var userClipBottomPct = Math.max(0, 100 - dmArea);
+                            var subSafeBottomPct = 0;
+                            if (cfg.dmAvoidSubtitle) {
+                                var vhPx = Math.max(window.innerHeight || 360, 320);
+                                var dynamicSubPct = Math.min(34, Math.round(((baseBottom + 56) / vhPx) * 100));
+                                subSafeBottomPct = Math.max(18, dynamicSubPct);
+                            }
+                            var clipBottomPct = Math.max(userClipBottomPct, subSafeBottomPct);
                             var clipVal = clipBottomPct > 0 ? ('inset(0 0 ' + clipBottomPct + '% 0)') : 'none';
 
                             var cssLines = [
@@ -1106,11 +1197,12 @@ object SpeedScriptInjector {
                                         } else if (item.style.display === 'none') {
                                             item.style.removeProperty('display');
                                         }
+                                        applyDanmakuSpeedToNode(item, dmSpeed);
                                     }
                                 } catch (_) {}
                             }
 
-                            ensureDanmakuKeywordObserver(compileDanmakuKeywordRules(cfg));
+                            ensureDanmakuKeywordObserver(compileDanmakuKeywordRules(cfg), dmSpeed);
                             syncNativeDanmakuBlockButtons(cfg);
                         } catch (_) {}
                     }
@@ -1572,6 +1664,27 @@ object SpeedScriptInjector {
                     window.__biliSpeedFindDanmakuCheckbox = findDanmakuCheckbox;
                     window.__biliSpeedFindAllDanmakuCheckboxes = findAllDanmakuCheckboxes;
 
+                    function scheduleAdaptiveTick() {
+                        if (window.__biliSpeedTickTimer) {
+                            clearTimeout(window.__biliSpeedTickTimer);
+                            window.__biliSpeedTickTimer = null;
+                        }
+                        var found = findPrimaryVideo();
+                        var p = found.primary;
+                        var activePlaying = !!(p && !p.paused && !p.ended);
+                        // Active playback: 350ms responsive ticks; paused / homepage / hidden: 1500ms low-power cadence
+                        var delayMs = (activePlaying && !document.hidden) ? 350 : 1500;
+                        window.__biliSpeedTickTimer = setTimeout(function() {
+                            window.__biliSpeedTickTimer = null;
+                            if (window.__biliSpeedApply) {
+                                window.__biliSpeedApply(false);
+                            }
+                            scheduleAdaptiveTick();
+                        }, delayMs);
+                    }
+
+                    window.__biliSpeedRescheduleTick = scheduleAdaptiveTick;
+
                     window.__biliSpeedApply = function(force) {
                         var list = [];
                         collectMedia(document, list);
@@ -1591,11 +1704,10 @@ object SpeedScriptInjector {
 
                     if (!window.__biliSpeedInstalled) {
                         window.__biliSpeedInstalled = true;
-                        setInterval(function() {
-                            if (window.__biliSpeedApply) {
-                                window.__biliSpeedApply(false);
-                            }
-                        }, 350);
+                        scheduleAdaptiveTick();
+                        document.addEventListener('visibilitychange', function() {
+                            if (window.__biliSpeedRescheduleTick) window.__biliSpeedRescheduleTick();
+                        }, { passive: true });
 
                         if (window.MutationObserver && document.documentElement) {
                             var pending = false;
@@ -1614,6 +1726,7 @@ object SpeedScriptInjector {
                     }
 
                     window.__biliSpeedApply(true);
+                    scheduleAdaptiveTick();
                 } catch (_) {}
             })();
         """.trimIndent()
@@ -1634,6 +1747,7 @@ object SpeedScriptInjector {
         val fontScaleStr = String.format(Locale.US, "%.2f", display.subtitleFontScale)
         val dmOpacityStr = String.format(Locale.US, "%.2f", display.danmakuOpacity)
         val dmFontScaleStr = String.format(Locale.US, "%.2f", display.danmakuFontScale)
+        val dmSpeedScaleStr = String.format(Locale.US, "%.2f", display.danmakuSpeedScale)
         val dmKeywordsJson = encodeJsStringArray(display.danmakuBlockKeywords)
         return """
             (function() {
@@ -1651,6 +1765,8 @@ object SpeedScriptInjector {
                     window.__biliSpeedCfg.dmOpacity = $dmOpacityStr;
                     window.__biliSpeedCfg.dmAreaPercent = ${display.danmakuAreaPercent};
                     window.__biliSpeedCfg.dmFontScale = $dmFontScaleStr;
+                    window.__biliSpeedCfg.dmSpeedScale = $dmSpeedScaleStr;
+                    window.__biliSpeedCfg.dmAvoidSubtitle = ${display.danmakuAvoidSubtitle};
                     window.__biliSpeedCfg.dmBlockTop = ${display.danmakuBlockTop};
                     window.__biliSpeedCfg.dmBlockBottom = ${display.danmakuBlockBottom};
                     window.__biliSpeedCfg.dmBlockScroll = ${display.danmakuBlockScroll};
@@ -1783,6 +1899,45 @@ object SpeedScriptInjector {
                 if (target) {
                     if (target.paused) target.play(); else target.pause();
                     if (window.__biliSpeedReportState) window.__biliSpeedReportState();
+                }
+            } catch (_) {}
+        })();
+    """.trimIndent()
+
+    fun buildPauseAllMediaScript(): String = """
+        (function() {
+            try {
+                var list = [];
+                if (window.__biliSpeedCollectMedia) {
+                    window.__biliSpeedCollectMedia(document, list);
+                } else {
+                    list = Array.prototype.slice.call(document.querySelectorAll('video, audio, bwp-video'));
+                }
+                for (var i = 0; i < list.length; i++) {
+                    if (list[i] && !list[i].paused && typeof list[i].pause === 'function') {
+                        list[i].pause();
+                    }
+                }
+                if (window.__biliSpeedReportState) window.__biliSpeedReportState(true);
+            } catch (_) {}
+        })();
+    """.trimIndent()
+
+    fun buildKeepBackgroundPlaybackScript(): String = """
+        (function() {
+            try {
+                var list = [];
+                if (window.__biliSpeedCollectMedia) {
+                    window.__biliSpeedCollectMedia(document, list);
+                } else {
+                    list = Array.prototype.slice.call(document.querySelectorAll('video, bwp-video'));
+                }
+                for (var i = 0; i < list.length; i++) {
+                    var m = list[i];
+                    if (m && (m.tagName === 'VIDEO' || m.tagName === 'BWP-VIDEO') && m.paused && !m.ended) {
+                        var p = m.play();
+                        if (p && typeof p.catch === 'function') p.catch(function() {});
+                    }
                 }
             } catch (_) {}
         })();

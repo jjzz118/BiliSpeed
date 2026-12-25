@@ -2275,6 +2275,8 @@ private fun DanmakuSettingsModal(
                                             danmakuOpacity = 0.85f,
                                             danmakuAreaPercent = 100,
                                             danmakuFontScale = 1.0f,
+                                            danmakuSpeedScale = 1.0f,
+                                            danmakuAvoidSubtitle = true,
                                             danmakuBlockTop = false,
                                             danmakuBlockBottom = false,
                                             danmakuBlockScroll = false,
@@ -2358,6 +2360,18 @@ private fun DanmakuSettingsModal(
                     }
                 )
 
+                // Danmaku scroll speed slider (0.5x ~ 2.0x)
+                DanmakuPinkSlider(
+                    title = "弹幕速度",
+                    valueLabel = String.format(Locale.US, "%.1fx", displayConfig.danmakuSpeedScale),
+                    value = displayConfig.danmakuSpeedScale,
+                    valueRange = 0.50f..2.00f,
+                    onValueChange = { raw ->
+                        val snapped = (raw * 10f).roundToInt() / 10f
+                        onUpdateDisplayConfig(displayConfig.copy(danmakuSpeedScale = snapped.coerceIn(0.50f, 2.00f)))
+                    }
+                )
+
                 // Display area selector
                 Text(
                     text = "显示区域",
@@ -2392,6 +2406,47 @@ private fun DanmakuSettingsModal(
                                 )
                             }
                         }
+                    }
+                }
+
+                // Anti-subtitle-overlap toggle
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = Color(0x16FFFFFF),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 11.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "智能防挡字幕",
+                                color = Color.White,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Text(
+                                text = "避让底部字幕区，减少弹幕遮挡",
+                                color = Color.White.copy(alpha = 0.58f),
+                                fontSize = 10.sp
+                            )
+                        }
+                        Switch(
+                            checked = displayConfig.danmakuAvoidSubtitle,
+                            onCheckedChange = { enabled ->
+                                onUpdateDisplayConfig(displayConfig.copy(danmakuAvoidSubtitle = enabled))
+                            },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Color.White,
+                                checkedTrackColor = BiliCyan,
+                                uncheckedThumbColor = Color.White,
+                                uncheckedTrackColor = Color(0x44FFFFFF)
+                            )
+                        )
                     }
                 }
 

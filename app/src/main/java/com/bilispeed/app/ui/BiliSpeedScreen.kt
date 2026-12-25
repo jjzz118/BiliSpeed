@@ -147,6 +147,7 @@ data class PlayerUiState(
     val zoneDoubleTapSeek: Boolean = false,
     val autoNextEpisode: Boolean = true,
     val rememberPlaybackProgress: Boolean = true,
+    val backgroundAudioEnabled: Boolean = false,
     val themeMode: Int = SpeedPrefs.THEME_SYSTEM,
     val fullscreenBadgeMode: Int = SpeedPrefs.BADGE_AUTO_EDGE,
     val displayConfig: PlayerDisplayConfig = PlayerDisplayConfig(),
@@ -218,6 +219,7 @@ fun BiliSpeedScreen(
     onToggleZoneDoubleTapSeek: (Boolean) -> Unit,
     onToggleAutoNextEpisode: (Boolean) -> Unit,
     onToggleRememberPlayback: (Boolean) -> Unit,
+    onToggleBackgroundAudio: (Boolean) -> Unit,
     onRefreshCacheSize: () -> Unit,
     onClearWebCache: () -> Unit,
     onAcceptClipboardUrl: () -> Unit,
@@ -544,6 +546,7 @@ fun BiliSpeedScreen(
                 onToggleZoneDoubleTapSeek = onToggleZoneDoubleTapSeek,
                 onToggleAutoNextEpisode = onToggleAutoNextEpisode,
                 onToggleRememberPlayback = onToggleRememberPlayback,
+                onToggleBackgroundAudio = onToggleBackgroundAudio,
                 onUpdateDisplayConfig = onUpdateDisplayConfig,
                 onRefreshCloudDanmakuRules = onRefreshCloudDanmakuRules,
                 onAddCloudDanmakuRules = onAddCloudDanmakuRules,
@@ -1111,6 +1114,7 @@ private fun SettingsSheetContent(
     onToggleZoneDoubleTapSeek: (Boolean) -> Unit,
     onToggleAutoNextEpisode: (Boolean) -> Unit,
     onToggleRememberPlayback: (Boolean) -> Unit,
+    onToggleBackgroundAudio: (Boolean) -> Unit,
     onUpdateDisplayConfig: (PlayerDisplayConfig) -> Unit,
     onRefreshCloudDanmakuRules: () -> Unit,
     onAddCloudDanmakuRules: (String) -> Unit,
@@ -1333,6 +1337,13 @@ private fun SettingsSheetContent(
                 subtitle = "开启后双击左侧 -10 秒、中间暂停、右侧 +10 秒",
                 checked = uiState.zoneDoubleTapSeek,
                 onCheckedChange = onToggleZoneDoubleTapSeek
+            )
+            HorizontalDivider(color = colors.borderSubtle, thickness = 0.5.dp)
+            SettingSwitchRow(
+                title = "退后台 / 锁屏继续播音频",
+                subtitle = "切应用或息屏时保持高倍速音频播放，拔耳机/断蓝牙自动暂停",
+                checked = uiState.backgroundAudioEnabled,
+                onCheckedChange = onToggleBackgroundAudio
             )
         }
 

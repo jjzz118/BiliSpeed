@@ -96,6 +96,14 @@ class SpeedPrefs(context: Context) {
         get() = prefs.getFloat(KEY_DM_FONT_SCALE, 1.0f).coerceIn(0.60f, 1.50f)
         set(value) = prefs.edit().putFloat(KEY_DM_FONT_SCALE, value.coerceIn(0.60f, 1.50f)).apply()
 
+    var danmakuSpeedScale: Float
+        get() = prefs.getFloat(KEY_DM_SPEED_SCALE, 1.0f).coerceIn(0.50f, 2.00f)
+        set(value) = prefs.edit().putFloat(KEY_DM_SPEED_SCALE, value.coerceIn(0.50f, 2.00f)).apply()
+
+    var danmakuAvoidSubtitle: Boolean
+        get() = prefs.getBoolean(KEY_DM_AVOID_SUBTITLE, true)
+        set(value) = prefs.edit().putBoolean(KEY_DM_AVOID_SUBTITLE, value).apply()
+
     var danmakuBlockTop: Boolean
         get() = prefs.getBoolean(KEY_DM_BLOCK_TOP, false)
         set(value) = prefs.edit().putBoolean(KEY_DM_BLOCK_TOP, value).apply()
@@ -141,6 +149,11 @@ class SpeedPrefs(context: Context) {
     var rememberPlaybackProgress: Boolean
         get() = prefs.getBoolean(KEY_REMEMBER_PLAYBACK, true)
         set(value) = prefs.edit().putBoolean(KEY_REMEMBER_PLAYBACK, value).apply()
+
+    // Keep WebView audio playing when switching apps or turning screen off
+    var backgroundAudioEnabled: Boolean
+        get() = prefs.getBoolean(KEY_BACKGROUND_AUDIO, false)
+        set(value) = prefs.edit().putBoolean(KEY_BACKGROUND_AUDIO, value).apply()
 
     companion object {
         const val MIN_SPEED = 0.25f
@@ -205,6 +218,8 @@ class SpeedPrefs(context: Context) {
         private const val KEY_DM_OPACITY = "dm_opacity"
         private const val KEY_DM_AREA_PERCENT = "dm_area_percent"
         private const val KEY_DM_FONT_SCALE = "dm_font_scale"
+        private const val KEY_DM_SPEED_SCALE = "dm_speed_scale"
+        private const val KEY_DM_AVOID_SUBTITLE = "dm_avoid_subtitle"
         private const val KEY_DM_BLOCK_TOP = "dm_block_top"
         private const val KEY_DM_BLOCK_BOTTOM = "dm_block_bottom"
         private const val KEY_DM_BLOCK_SCROLL = "dm_block_scroll"
@@ -214,5 +229,6 @@ class SpeedPrefs(context: Context) {
         private const val KEY_ZONE_DOUBLE_TAP_SEEK = "zone_double_tap_seek"
         private const val KEY_AUTO_NEXT_EPISODE = "auto_next_episode"
         private const val KEY_REMEMBER_PLAYBACK = "remember_playback_progress"
+        private const val KEY_BACKGROUND_AUDIO = "background_audio_enabled"
     }
 }
