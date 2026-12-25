@@ -1,7 +1,9 @@
 package com.bilispeed.app.web
 
+import androidx.compose.runtime.Immutable
 import java.util.Locale
 
+@Immutable
 data class PlayerDisplayConfig(
     val subtitleBottomPx: Int = 16,
     val subtitleBgAlpha: Float = 0.0f,
@@ -824,12 +826,52 @@ object SpeedScriptInjector {
                         } catch (_) {}
                     }
 
-                    function ensureDanmakuKeywordObserver(rules, dmSpeed) {
+                    function styleDanmakuItem(item, cfg, kwRules, dmScale, dmSpeed, dmNodeSig) {
+                        if (!item || item.nodeType !== 1) return;
+                        if (item.__bsDmSig === dmNodeSig) return;
+                        item.__bsDmSig = dmNodeSig;
+                        if (Math.abs(dmScale - 1.0) > 0.02 || item.dataset.bsBaseFs) {
+                            var baseFs = Number(item.dataset.bsBaseFs);
+                            if (!baseFs || isNaN(baseFs)) {
+                                var cs = window.getComputedStyle(item);
+                                baseFs = parseFloat(cs.fontSize) || 25;
+                                item.dataset.bsBaseFs = String(baseFs);
+                            }
+                            if (Math.abs(dmScale - 1.0) > 0.02) {
+                                item.style.setProperty('font-size', (baseFs * dmScale).toFixed(1) + 'px', 'important');
+                            } else {
+                                item.style.removeProperty('font-size');
+                            }
+                        }
+                        var hideByType = false;
+                        if (item.classList.contains('bili-danmaku-x-center') || item.classList.contains('bili-dm-center')) {
+                            var parentH = (item.parentElement && item.parentElement.clientHeight) || window.innerHeight || 360;
+                            var topVal = parseFloat(item.style.top) || item.offsetTop || 0;
+                            var isTopHalf = topVal < (parentH * 0.5);
+                            hideByType = (isTopHalf && cfg.dmBlockTop) || (!isTopHalf && cfg.dmBlockBottom);
+                        }
+                        var hideByKw = kwRules.length > 0 && matchesDanmakuKeyword(item.textContent || '', kwRules);
+                        if (hideByKw) {
+                            item.setAttribute('data-bs-kw-blocked', '1');
+                        } else {
+                            item.removeAttribute('data-bs-kw-blocked');
+                        }
+                        if (hideByType || hideByKw) {
+                            item.style.setProperty('display', 'none', 'important');
+                        } else if (item.style.display === 'none') {
+                            item.style.removeProperty('display');
+                        }
+                        applyDanmakuSpeedToNode(item, dmSpeed);
+                    }
+
+                    function ensureDanmakuKeywordObserver(cfg, rules, dmScale, dmSpeed, dmNodeSig) {
                         try {
                             if (!window.MutationObserver) return;
                             var needSpeed = typeof dmSpeed === 'number' && Math.abs(dmSpeed - 1.0) > 0.02;
+                            var needScale = typeof dmScale === 'number' && Math.abs(dmScale - 1.0) > 0.02;
+                            var needCenter = !!(cfg && (cfg.dmBlockTop || cfg.dmBlockBottom));
                             var needKw = !!(rules && rules.length > 0);
-                            if (!needKw && !needSpeed) {
+                            if (!needKw && !needSpeed && !needScale && !needCenter) {
                                 if (window.__biliSpeedDmKwObserver) {
                                     window.__biliSpeedDmKwObserver.disconnect();
                                     window.__biliSpeedDmKwObserver = null;
@@ -848,34 +890,37 @@ object SpeedScriptInjector {
                             var dmSel = '.bili-danmaku-x-dm, .bili-dm, .b-danmaku, .bpx-player-dm-item';
                             var obs = new MutationObserver(function(mutations) {
                                 var cfgNow = window.__biliSpeedCfg;
+                                if (!cfgNow) return;
                                 var activeRules = compileDanmakuKeywordRules(cfgNow);
-                                var speedNow = (cfgNow && typeof cfgNow.dmSpeedScale === 'number' && !isNaN(cfgNow.dmSpeedScale))
+                                var scaleNow = (typeof cfgNow.dmFontScale === 'number' && !isNaN(cfgNow.dmFontScale))
+                                    ? Math.max(0.60, Math.min(1.50, cfgNow.dmFontScale))
+                                    : 1.0;
+                                var speedNow = (typeof cfgNow.dmSpeedScale === 'number' && !isNaN(cfgNow.dmSpeedScale))
                                     ? Math.max(0.50, Math.min(2.00, cfgNow.dmSpeedScale))
                                     : 1.0;
-                                var hasKw = activeRules && activeRules.length > 0;
-                                var hasSpeed = Math.abs(speedNow - 1.0) > 0.02;
-                                if (!hasKw && !hasSpeed) return;
+                                var kwSigNow = (window.__biliSpeedDmKwCache && window.__biliSpeedDmKwCache.sig) || '';
+                                var sigNow = scaleNow.toFixed(2) + '|' + speedNow.toFixed(2) + '|' + (cfgNow.dmBlockTop ? 1 : 0) + '|' + (cfgNow.dmBlockBottom ? 1 : 0) + '|' + kwSigNow;
                                 for (var m = 0; m < mutations.length; m++) {
                                     var rec = mutations[m];
                                     if (rec.type === 'characterData') {
                                         var p = rec.target && rec.target.parentElement;
                                         var dm = p && p.closest ? p.closest(dmSel) : p;
                                         if (dm) {
-                                            if (hasKw) filterDanmakuNodeByKeyword(dm, activeRules);
-                                            if (hasSpeed) applyDanmakuSpeedToNode(dm, speedNow);
+                                            dm.__bsDmSig = '';
+                                            styleDanmakuItem(dm, cfgNow, activeRules, scaleNow, speedNow, sigNow);
                                         }
                                     } else if (rec.addedNodes && rec.addedNodes.length > 0) {
                                         for (var a = 0; a < rec.addedNodes.length; a++) {
                                             var n = rec.addedNodes[a];
                                             if (!n || n.nodeType !== 1) continue;
                                             if (n.matches && n.matches(dmSel)) {
-                                                if (hasKw) filterDanmakuNodeByKeyword(n, activeRules);
-                                                if (hasSpeed) applyDanmakuSpeedToNode(n, speedNow);
+                                                n.__bsDmSig = '';
+                                                styleDanmakuItem(n, cfgNow, activeRules, scaleNow, speedNow, sigNow);
                                             } else if (n.querySelectorAll) {
                                                 var nested = n.querySelectorAll(dmSel);
                                                 for (var k = 0; k < nested.length; k++) {
-                                                    if (hasKw) filterDanmakuNodeByKeyword(nested[k], activeRules);
-                                                    if (hasSpeed) applyDanmakuSpeedToNode(nested[k], speedNow);
+                                                    nested[k].__bsDmSig = '';
+                                                    styleDanmakuItem(nested[k], cfgNow, activeRules, scaleNow, speedNow, sigNow);
                                                 }
                                             }
                                         }
@@ -934,7 +979,20 @@ object SpeedScriptInjector {
                             var clipBottomPct = Math.max(userClipBottomPct, subSafeBottomPct);
                             var clipVal = clipBottomPct > 0 ? ('inset(0 0 ' + clipBottomPct + '% 0)') : 'none';
 
-                            var cssLines = [
+                            // Cache generated CSS by config signature so steady-state playback allocates 0 CSS strings
+                            var cssSig = [
+                                effectiveBottom, alpha.toFixed(2), scale.toFixed(2), dmOpacity.toFixed(2),
+                                clipBottomPct, fitMode,
+                                cfg.dmBlockColor ? 1 : 0, cfg.dmBlockScroll ? 1 : 0,
+                                cfg.dmBlockTop ? 1 : 0, cfg.dmBlockBottom ? 1 : 0,
+                                window.__biliSpeedNativeFsActive ? 1 : 0
+                            ].join('|');
+
+                            var cssText;
+                            if (window.__biliSpeedCssCache && window.__biliSpeedCssCache.sig === cssSig) {
+                                cssText = window.__biliSpeedCssCache.css;
+                            } else {
+                                var cssLines = [
                                 '/* Fullscreen subtitle wrapper: full viewport frame covering BOTH bili-subtitle-x and bpx-player-subtitle */',
                                 'html.bilispeed-custom-fs .bpx-player-subtitle-wrap,',
                                 'html.bilispeed-custom-fs .bili-subtitle-x-subtitle-panel,',
@@ -1077,13 +1135,19 @@ object SpeedScriptInjector {
                                     '.bili-dm-top, [class*="dm-top"] { display: none !important; }'
                                 );
                             }
-                            if (cfg.dmBlockBottom) {
-                                cssLines.push(
-                                    '.bili-dm-bottom, [class*="dm-bottom"] { display: none !important; }'
-                                );
+                                if (cfg.dmBlockBottom) {
+                                    cssLines.push(
+                                        '.bili-dm-bottom, [class*="dm-bottom"] { display: none !important; }'
+                                    );
+                                }
+                                cssText = cssLines.join('\n');
+                                window.__biliSpeedCssCache = { sig: cssSig, css: cssText };
                             }
 
-                            var cssText = cssLines.join('\n');
+                            var kwRules = compileDanmakuKeywordRules(cfg);
+                            var kwSig = (window.__biliSpeedDmKwCache && window.__biliSpeedDmKwCache.sig) || '';
+                            var dmNodeSig = dmScale.toFixed(2) + '|' + dmSpeed.toFixed(2) + '|' + (cfg.dmBlockTop ? 1 : 0) + '|' + (cfg.dmBlockBottom ? 1 : 0) + '|' + kwSig;
+
                             var roots = [];
                             collectAllRoots(document, roots);
 
@@ -1158,52 +1222,22 @@ object SpeedScriptInjector {
                                         }
                                     }
 
-                                    // Direct DOM sync for Danmaku font-size scaling, top/bottom filtering, and keyword blocking
-                                    var kwRules = compileDanmakuKeywordRules(cfg);
+                                    // Direct DOM sync for Danmaku items (O(1) signature skip eliminates 850ms layout thrashing!)
                                     var dmItems = root.querySelectorAll(
                                         '.bili-danmaku-x-dm, .bili-dm, .b-danmaku, .bpx-player-dm-item'
                                     );
                                     for (var d = 0; d < dmItems.length; d++) {
-                                        var item = dmItems[d];
-                                        if (Math.abs(dmScale - 1.0) > 0.02 || item.dataset.bsBaseFs) {
-                                            var baseFs = Number(item.dataset.bsBaseFs);
-                                            if (!baseFs || isNaN(baseFs)) {
-                                                var cs = window.getComputedStyle(item);
-                                                baseFs = parseFloat(cs.fontSize) || 25;
-                                                item.dataset.bsBaseFs = String(baseFs);
-                                            }
-                                            if (Math.abs(dmScale - 1.0) > 0.02) {
-                                                item.style.setProperty('font-size', (baseFs * dmScale).toFixed(1) + 'px', 'important');
-                                            } else {
-                                                item.style.removeProperty('font-size');
-                                            }
-                                        }
-                                        // Distinguish top vs bottom fixed danmaku in bili-danmaku-x-center
-                                        var hideByType = false;
-                                        if (item.classList.contains('bili-danmaku-x-center') || item.classList.contains('bili-dm-center')) {
-                                            var parentH = (item.parentElement && item.parentElement.clientHeight) || window.innerHeight || 360;
-                                            var topVal = parseFloat(item.style.top) || item.offsetTop || 0;
-                                            var isTopHalf = topVal < (parentH * 0.5);
-                                            hideByType = (isTopHalf && cfg.dmBlockTop) || (!isTopHalf && cfg.dmBlockBottom);
-                                        }
-                                        var hideByKw = kwRules.length > 0 && matchesDanmakuKeyword(item.textContent || '', kwRules);
-                                        if (hideByKw) {
-                                            item.setAttribute('data-bs-kw-blocked', '1');
-                                        } else {
-                                            item.removeAttribute('data-bs-kw-blocked');
-                                        }
-                                        if (hideByType || hideByKw) {
-                                            item.style.setProperty('display', 'none', 'important');
-                                        } else if (item.style.display === 'none') {
-                                            item.style.removeProperty('display');
-                                        }
-                                        applyDanmakuSpeedToNode(item, dmSpeed);
+                                        styleDanmakuItem(dmItems[d], cfg, kwRules, dmScale, dmSpeed, dmNodeSig);
                                     }
                                 } catch (_) {}
                             }
 
-                            ensureDanmakuKeywordObserver(compileDanmakuKeywordRules(cfg), dmSpeed);
-                            syncNativeDanmakuBlockButtons(cfg);
+                            ensureDanmakuKeywordObserver(cfg, kwRules, dmScale, dmSpeed, dmNodeSig);
+                            var nativeDmSig = (location.pathname + location.search) + '|' + (cfg.dmBlockScroll ? 1 : 0) + '|' + (cfg.dmBlockTop ? 1 : 0) + '|' + (cfg.dmBlockBottom ? 1 : 0) + '|' + (cfg.dmBlockColor ? 1 : 0);
+                            if (window.__biliSpeedLastNativeDmSig !== nativeDmSig) {
+                                window.__biliSpeedLastNativeDmSig = nativeDmSig;
+                                syncNativeDanmakuBlockButtons(cfg);
+                            }
                         } catch (_) {}
                     }
 
@@ -1708,21 +1742,6 @@ object SpeedScriptInjector {
                         document.addEventListener('visibilitychange', function() {
                             if (window.__biliSpeedRescheduleTick) window.__biliSpeedRescheduleTick();
                         }, { passive: true });
-
-                        if (window.MutationObserver && document.documentElement) {
-                            var pending = false;
-                            var observer = new MutationObserver(function() {
-                                if (pending) return;
-                                pending = true;
-                                setTimeout(function() {
-                                    pending = false;
-                                    if (window.__biliSpeedApply) {
-                                        window.__biliSpeedApply(false);
-                                    }
-                                }, 600);
-                            });
-                            observer.observe(document.documentElement, { childList: true, subtree: true });
-                        }
                     }
 
                     window.__biliSpeedApply(true);

@@ -7,7 +7,10 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ActivityInfo
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
 import android.media.AudioManager
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.view.View
@@ -88,6 +91,39 @@ class MainActivity : ComponentActivity() {
     private var uiState by mutableStateOf(PlayerUiState())
     private var mediaState by mutableStateOf(MediaPlaybackState())
     private var noisyReceiverRegistered = false
+    private var hasAudioFocus = false
+    private var pausedByTransientFocusLoss = false
+    private var audioFocusRequest: AudioFocusRequest? = null
+
+    private val audioFocusChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
+        runOnUiThread {
+            when (focusChange) {
+                AudioManager.AUDIOFOCUS_LOSS -> {
+                    hasAudioFocus = false
+                    pausedByTransientFocusLoss = false
+                    if (mediaState.hasVideo && mediaState.isPlaying) {
+                        mediaState = mediaState.copy(isPlaying = false)
+                        webView.evaluateJavascript(SpeedScriptInjector.buildPauseAllMediaScript(), null)
+                    }
+                }
+                AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                    if (mediaState.hasVideo && mediaState.isPlaying) {
+                        pausedByTransientFocusLoss = true
+                        mediaState = mediaState.copy(isPlaying = false)
+                        webView.evaluateJavascript(SpeedScriptInjector.buildPauseAllMediaScript(), null)
+                    }
+                }
+                AudioManager.AUDIOFOCUS_GAIN -> {
+                    hasAudioFocus = true
+                    if (pausedByTransientFocusLoss && mediaState.hasVideo) {
+                        pausedByTransientFocusLoss = false
+                        mediaState = mediaState.copy(isPlaying = true)
+                        webView.evaluateJavascript(SpeedScriptInjector.buildKeepBackgroundPlaybackScript(), null)
+                    }
+                }
+            }
+        }
+    }
 
     // Automatically pause playback if wired headset is unplugged or Bluetooth earbuds disconnect
     private val audioBecomingNoisyReceiver = object : BroadcastReceiver() {
@@ -97,6 +133,7 @@ class MainActivity : ComponentActivity() {
                 mediaState.isPlaying
             ) {
                 mediaState = mediaState.copy(isPlaying = false)
+                abandonMediaAudioFocus()
                 webView.evaluateJavascript(SpeedScriptInjector.buildPauseAllMediaScript(), null)
             }
         }
@@ -110,6 +147,9 @@ class MainActivity : ComponentActivity() {
 
         prefs = SpeedPrefs(this)
         historyStore = PlaybackHistoryStore(this)
+        lifecycleScope.launch(Dispatchers.IO) {
+            historyStore.preload()
+        }
         uiState = PlayerUiState(
             targetSpeed = prefs.targetSpeed,
             boostSpeed = prefs.boostSpeed,
@@ -461,11 +501,13 @@ class MainActivity : ComponentActivity() {
                 }
             }, 220L)
         } else {
+            abandonMediaAudioFocus()
             webView.onPause()
         }
     }
 
     override fun onDestroy() {
+        abandonMediaAudioFocus()
         if (noisyReceiverRegistered) {
             runCatching { unregisterReceiver(audioBecomingNoisyReceiver) }
             noisyReceiverRegistered = false
@@ -523,6 +565,11 @@ class MainActivity : ComponentActivity() {
                 BiliWebBridge { state ->
                     runOnUiThread {
                         mediaState = state
+                        if (state.hasVideo && state.isPlaying) {
+                            requestMediaAudioFocus()
+                        } else if (!state.hasVideo || (!state.isPlaying && !pausedByTransientFocusLoss)) {
+                            abandonMediaAudioFocus()
+                        }
                         if (state.videoTitle.isNotBlank() && state.videoTitle != uiState.pageTitle) {
                             uiState = uiState.copy(pageTitle = state.videoTitle)
                         }
@@ -662,6 +709,47 @@ class MainActivity : ComponentActivity() {
             cachedAudioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
         }
         return cachedAudioManager
+    }
+
+    @Suppress("DEPRECATION")
+    private fun requestMediaAudioFocus() {
+        if (hasAudioFocus) return
+        val am = getMusicAudioManager() ?: return
+        val granted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val req = audioFocusRequest ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                .setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
+                        .build()
+                )
+                .setOnAudioFocusChangeListener(audioFocusChangeListener)
+                .build()
+                .also { audioFocusRequest = it }
+            am.requestAudioFocus(req) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        } else {
+            am.requestAudioFocus(
+                audioFocusChangeListener,
+                AudioManager.STREAM_MUSIC,
+                AudioManager.AUDIOFOCUS_GAIN
+            ) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        }
+        hasAudioFocus = granted
+    }
+
+    @Suppress("DEPRECATION")
+    private fun abandonMediaAudioFocus() {
+        if (!hasAudioFocus && audioFocusRequest == null) return
+        val am = getMusicAudioManager()
+        if (am != null) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                audioFocusRequest?.let { am.abandonAudioFocusRequest(it) }
+            } else {
+                am.abandonAudioFocus(audioFocusChangeListener)
+            }
+        }
+        hasAudioFocus = false
+        pausedByTransientFocusLoss = false
     }
 
     private fun readCurrentMediaVolume(): Float {
@@ -1140,7 +1228,7 @@ class MainActivity : ComponentActivity() {
         if (!uiState.rememberPlaybackProgress || state.duration < PlaybackHistoryStore.MIN_DURATION_SEC) {
             return
         }
-        val activeUrl = webView.url ?: uiState.currentUrl
+        val activeUrl = uiState.currentUrl.ifBlank { webView.url.orEmpty() }
         val videoKey = PlaybackHistoryStore.extractVideoKey(activeUrl) ?: return
         val now = android.os.SystemClock.uptimeMillis()
 

@@ -1,5 +1,6 @@
 package com.bilispeed.app.web
 
+import androidx.compose.runtime.Immutable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.IOException
@@ -7,6 +8,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 
+@Immutable
 data class CloudDanmakuRule(
     val id: Long,
     val type: Int,

@@ -1,31 +1,37 @@
 package com.bilispeed.app.web
 
 import android.webkit.JavascriptInterface
+import androidx.compose.runtime.Immutable
 
+@Immutable
 data class QualityOption(
     val index: Int,
     val label: String,
     val active: Boolean
 )
 
+@Immutable
 data class SubtitleOption(
     val index: Int,
     val label: String,
     val active: Boolean
 )
 
+@Immutable
 data class EpisodeOption(
     val index: Int,
     val label: String,
     val active: Boolean
 )
 
+@Immutable
 data class ChapterOption(
     val index: Int,
     val startSec: Double,
     val title: String
 )
 
+@Immutable
 data class MediaPlaybackState(
     val hasVideo: Boolean = false,
     val isPlaying: Boolean = false,

@@ -17,20 +17,30 @@ data class PlaybackRecord(
  * without logging in.
  */
 class PlaybackHistoryStore(context: Context) {
-    private val prefs: SharedPreferences =
-        context.getSharedPreferences("bilispeed_history", Context.MODE_PRIVATE)
+    private val appContext = context.applicationContext
+    private var prefs: SharedPreferences? = null
+    private var loaded = false
+    private val cache = LinkedHashMap<String, PlaybackRecord>()
 
-    private val cache: LinkedHashMap<String, PlaybackRecord> = loadAll()
+    /**
+     * Preloads SharedPreferences off the main thread during cold start so onCreate() never blocks on disk I/O.
+     */
+    @Synchronized
+    fun preload() {
+        ensureLoaded()
+    }
 
     @Synchronized
     fun getRecord(videoKey: String): PlaybackRecord? {
         if (videoKey.isBlank()) return null
+        ensureLoaded()
         return cache[videoKey]
     }
 
     @Synchronized
     fun saveProgress(videoKey: String, positionSec: Double, durationSec: Double) {
         if (videoKey.isBlank() || durationSec < MIN_DURATION_SEC) return
+        ensureLoaded()
         if (positionSec >= durationSec - END_CLEAR_MARGIN_SEC) {
             if (cache.remove(videoKey) != null) persist()
             return
@@ -53,18 +63,23 @@ class PlaybackHistoryStore(context: Context) {
 
     @Synchronized
     fun clearRecord(videoKey: String) {
+        ensureLoaded()
         if (cache.remove(videoKey) != null) {
             persist()
         }
     }
 
-    private fun loadAll(): LinkedHashMap<String, PlaybackRecord> {
-        val raw = prefs.getString(KEY_RECORDS_JSON, null)
-        return parseRecordsJson(raw)
+    private fun ensureLoaded() {
+        if (loaded) return
+        loaded = true
+        val sp = appContext.getSharedPreferences("bilispeed_history", Context.MODE_PRIVATE)
+        prefs = sp
+        val raw = sp.getString(KEY_RECORDS_JSON, null)
+        cache.putAll(parseRecordsJson(raw))
     }
 
     private fun persist() {
-        prefs.edit().putString(KEY_RECORDS_JSON, serializeRecords(cache.values.toList())).apply()
+        prefs?.edit()?.putString(KEY_RECORDS_JSON, serializeRecords(cache.values.toList()))?.apply()
     }
 
     companion object {

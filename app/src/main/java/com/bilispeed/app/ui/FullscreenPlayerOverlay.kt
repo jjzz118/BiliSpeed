@@ -57,7 +57,9 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableFloatStateOf
@@ -68,6 +70,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -140,11 +143,29 @@ private enum class FullscreenModal {
     CHAPTER
 }
 
+@Immutable
+private data class FullscreenCoarseMedia(
+    val hasVideo: Boolean,
+    val isPlaying: Boolean,
+    val isEnded: Boolean,
+    val actualSpeed: Float,
+    val videoTitle: String,
+    val danmakuVisible: Boolean,
+    val currentQualityLabel: String,
+    val qualities: List<QualityOption>,
+    val hasSubtitles: Boolean,
+    val subtitleEnabled: Boolean,
+    val subtitles: List<SubtitleOption>,
+    val hasNextEpisode: Boolean,
+    val episodes: List<EpisodeOption>,
+    val chapters: List<ChapterOption>
+)
+
 @Composable
 fun CustomFullscreenPlayerOverlay(
     title: String,
     currentUrl: String,
-    mediaState: MediaPlaybackState,
+    mediaStateProvider: () -> MediaPlaybackState,
     targetSpeed: Float,
     boostSpeed: Float,
     longPressBoostEnabled: Boolean,
@@ -184,8 +205,31 @@ fun CustomFullscreenPlayerOverlay(
 ) {
     val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
-    val effectiveTitle = mediaState.videoTitle.ifBlank { title }
-    val activeEpisodeIdx = remember(mediaState.episodes) { mediaState.episodes.indexOfFirst { it.active } }
+    // Coarse playback metadata excludes 350ms currentTime/duration/bufferedEnd ticks so
+    // hidden-controls fullscreen playback runs at 0 recompositions/sec!
+    val coarse by remember(mediaStateProvider) {
+        derivedStateOf {
+            val m = mediaStateProvider()
+            FullscreenCoarseMedia(
+                hasVideo = m.hasVideo,
+                isPlaying = m.isPlaying,
+                isEnded = m.isEnded,
+                actualSpeed = m.actualSpeed,
+                videoTitle = m.videoTitle,
+                danmakuVisible = m.danmakuVisible,
+                currentQualityLabel = m.currentQualityLabel,
+                qualities = m.qualities,
+                hasSubtitles = m.hasSubtitles,
+                subtitleEnabled = m.subtitleEnabled,
+                subtitles = m.subtitles,
+                hasNextEpisode = m.hasNextEpisode,
+                episodes = m.episodes,
+                chapters = m.chapters
+            )
+        }
+    }
+    val effectiveTitle = coarse.videoTitle.ifBlank { title }
+    val activeEpisodeIdx = remember(coarse.episodes) { coarse.episodes.indexOfFirst { it.active } }
     val videoIdentityKey = remember(currentUrl, activeEpisodeIdx, effectiveTitle) {
         val urlKey = PlaybackHistoryStore.extractVideoKey(currentUrl) ?: currentUrl
         "$urlKey|ep=$activeEpisodeIdx|t=$effectiveTitle"
@@ -238,9 +282,9 @@ fun CustomFullscreenPlayerOverlay(
     }
 
     // Auto-next 3-second countdown when a multi-episode video finishes playing
-    LaunchedEffect(mediaState.isEnded, mediaState.hasNextEpisode, autoNextEpisode, autoNextCancelledForKey, videoIdentityKey) {
-        if (mediaState.isEnded &&
-            mediaState.hasNextEpisode &&
+    LaunchedEffect(coarse.isEnded, coarse.hasNextEpisode, autoNextEpisode, autoNextCancelledForKey, videoIdentityKey) {
+        if (coarse.isEnded &&
+            coarse.hasNextEpisode &&
             autoNextEpisode &&
             autoNextCancelledForKey != videoIdentityKey
         ) {
@@ -256,16 +300,15 @@ fun CustomFullscreenPlayerOverlay(
     }
 
     // Auto-clear anchor dot once normal playback catches back up to the remembered position
-    LaunchedEffect(mediaState.currentTime) {
-        val anchor = anchorTime
-        if (anchor != null &&
-            !isScrubbingSlider &&
-            dragMode != DragGestureMode.SEEK &&
-            System.currentTimeMillis() - anchorSetAtMs > 4_000L &&
-            abs(mediaState.currentTime - anchor) <= 2.5
-        ) {
-            anchorTime = null
-            anchorBannerVisible = false
+    // (only observes currentTime while an anchor dot actually exists!)
+    LaunchedEffect(anchorTime, isScrubbingSlider, dragMode) {
+        val anchor = anchorTime ?: return@LaunchedEffect
+        if (isScrubbingSlider || dragMode == DragGestureMode.SEEK) return@LaunchedEffect
+        snapshotFlow { mediaStateProvider().currentTime }.collect { ct ->
+            if (System.currentTimeMillis() - anchorSetAtMs > 4_000L && abs(ct - anchor) <= 2.5) {
+                anchorTime = null
+                anchorBannerVisible = false
+            }
         }
     }
 
@@ -320,7 +363,7 @@ fun CustomFullscreenPlayerOverlay(
     }
 
     // Keep fresh references inside pointerInput
-    val latestMedia by rememberUpdatedState(mediaState)
+    val latestMediaProvider by rememberUpdatedState(mediaStateProvider)
     val latestLocked by rememberUpdatedState(isLocked)
     val latestLongPressEnabled by rememberUpdatedState(longPressBoostEnabled)
     val latestZoneDoubleTap by rememberUpdatedState(zoneDoubleTapSeek)
@@ -345,8 +388,8 @@ fun CustomFullscreenPlayerOverlay(
     }
 
     // Auto-hide controls after 3.5s of inactivity when playing
-    LaunchedEffect(controlsVisible, interactionTick, activeModal, isScrubbingSlider, mediaState.isPlaying) {
-        if (controlsVisible && activeModal == FullscreenModal.NONE && !isScrubbingSlider && mediaState.isPlaying) {
+    LaunchedEffect(controlsVisible, interactionTick, activeModal, isScrubbingSlider, coarse.isPlaying) {
+        if (controlsVisible && activeModal == FullscreenModal.NONE && !isScrubbingSlider && coarse.isPlaying) {
             delay(3500)
             controlsVisible = false
         }
@@ -389,8 +432,9 @@ fun CustomFullscreenPlayerOverlay(
                         var boostTriggered = false
                         var startBrightness = 0.5f
                         var startVolume = 0.5f
-                        var startVideoTime = latestMedia.currentTime
-                        val totalDur = latestMedia.duration
+                        val downMedia = latestMediaProvider()
+                        var startVideoTime = downMedia.currentTime
+                        val totalDur = downMedia.duration
 
                         // Start 260ms long-press timer when unlocked & no modal open
                         var holdJob: Job? = if (!latestLocked && latestLongPressEnabled && latestActiveModal == FullscreenModal.NONE) {
@@ -451,7 +495,7 @@ fun CustomFullscreenPlayerOverlay(
                                     if (!latestLocked && latestActiveModal == FullscreenModal.NONE) {
                                         if (abs(totalDx) > abs(totalDy) && totalDur > 0.0) {
                                             currentMode = DragGestureMode.SEEK
-                                            startVideoTime = latestMedia.currentTime
+                                            startVideoTime = latestMediaProvider().currentTime
                                             seekPreviewTime = startVideoTime
                                             seekDeltaPreview = 0.0
                                             dragMode = DragGestureMode.SEEK
@@ -543,7 +587,7 @@ fun CustomFullscreenPlayerOverlay(
                                         onSeekDelta(10f)
                                     } else {
                                         lastDoubleTapSeekDelta = 0
-                                        lastDoubleTapIsPlay = !latestMedia.isPlaying
+                                        lastDoubleTapIsPlay = !latestMediaProvider().isPlaying
                                         doubleTapHudVisible = true
                                         doubleTapHudTick++
                                         onTogglePlay()
@@ -583,15 +627,9 @@ fun CustomFullscreenPlayerOverlay(
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     BoltIcon(color = BiliPink, size = 12.dp)
-                    Text(
-                        text = if (mediaState.duration > 0.0) {
-                            "▶▶ ${formatSpeed(boostSpeed)} · ${formatTime(mediaState.currentTime)}"
-                        } else {
-                            "▶▶ ${formatSpeed(boostSpeed)}"
-                        },
-                        color = Color.White,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold
+                    LongPressBoostTimeLabel(
+                        boostSpeed = boostSpeed,
+                        mediaStateProvider = mediaStateProvider
                     )
                 }
             }
@@ -611,39 +649,11 @@ fun CustomFullscreenPlayerOverlay(
             ) {
                 when (dragMode) {
                     DragGestureMode.SEEK -> {
-                        val sign = if (seekDeltaPreview >= 0) "+" else ""
-                        val previewChapter = mediaState.activeChapterIndexAt(seekPreviewTime)
-                            .takeIf { it >= 0 }
-                            ?.let { mediaState.chapters.getOrNull(it) }
-                        Column(
-                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Text(
-                                text = "${formatTime(seekPreviewTime)} / ${formatTime(mediaState.duration)}",
-                                color = Color.White,
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = "${sign}${seekDeltaPreview.roundToInt()} 秒",
-                                color = BiliPink,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            if (previewChapter != null) {
-                                Text(
-                                    text = previewChapter.title,
-                                    color = BiliCyan,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.widthIn(max = 220.dp)
-                                )
-                            }
-                        }
+                        SeekPreviewHudContent(
+                            seekPreviewTime = seekPreviewTime,
+                            seekDeltaPreview = seekDeltaPreview,
+                            mediaStateProvider = mediaStateProvider
+                        )
                     }
                     DragGestureMode.BRIGHTNESS -> {
                         MeterHudRow(
@@ -892,14 +902,14 @@ fun CustomFullscreenPlayerOverlay(
 
                 // CC / AI Subtitle toggle & personalized style drawer pill
                 val subText = when {
-                    mediaState.subtitleEnabled -> "字幕 开"
-                    mediaState.hasSubtitles -> "字幕 关"
+                    coarse.subtitleEnabled -> "字幕 开"
+                    coarse.hasSubtitles -> "字幕 关"
                     else -> "字幕"
                 }
                 PlayerTopPill(
                     text = subText,
                     accent = false,
-                    cyanAccent = mediaState.subtitleEnabled,
+                    cyanAccent = coarse.subtitleEnabled,
                     onClick = {
                         interactionTick++
                         activeModal = FullscreenModal.SUBTITLE
@@ -948,158 +958,52 @@ fun CustomFullscreenPlayerOverlay(
                     .padding(horizontal = 20.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                // Bilibili-native custom seekbar with buffered progress, chapter ticks, visible anchor dot & magnetic snap
-                val duration = mediaState.duration.coerceAtLeast(1.0)
-                val displayTime = if (isScrubbingSlider) sliderDragSeconds else mediaState.currentTime.coerceIn(0.0, duration)
-                val sliderFraction = (displayTime / duration).toFloat().coerceIn(0f, 1f)
-                val bufferedFraction = (mediaState.bufferedEnd / duration).toFloat().coerceIn(0f, 1f)
-                val anchorFraction = anchorTime?.let { (it / duration).toFloat().coerceIn(0f, 1f) }
-                val chapterFractions = remember(mediaState.chapters, duration) {
-                    if (mediaState.chapters.size <= 1 || duration <= 1.0) {
-                        emptyList()
-                    } else {
-                        mediaState.chapters.mapNotNull { ch ->
-                            if (ch.startSec > 1.0 && ch.startSec < duration - 1.0) {
-                                (ch.startSec / duration).toFloat().coerceIn(0.01f, 0.99f)
-                            } else {
-                                null
-                            }
+                FullscreenSeekbarSection(
+                    mediaStateProvider = mediaStateProvider,
+                    anchorTime = anchorTime,
+                    isScrubbingSlider = isScrubbingSlider,
+                    sliderDragSeconds = sliderDragSeconds,
+                    isSnappedToAnchor = isSnappedToAnchor,
+                    onJumpAnchor = {
+                        interactionTick++
+                        jumpBackToAnchor()
+                    },
+                    onClearAnchor = {
+                        interactionTick++
+                        clearAnchor()
+                    },
+                    onOpenChapters = {
+                        interactionTick++
+                        activeModal = FullscreenModal.CHAPTER
+                    },
+                    onScrubStart = { frac, snapped, curTime, dur, activeChap ->
+                        sliderDragStartSeconds = curTime
+                        isScrubbingSlider = true
+                        isSnappedToAnchor = snapped
+                        sliderDragSeconds = if (snapped && anchorTime != null) anchorTime!! else frac * dur
+                        lastScrubChapterIdx = activeChap
+                        interactionTick++
+                    },
+                    onScrubMove = { frac, snapped, dur, nextChapIdx ->
+                        if ((snapped && !isSnappedToAnchor) ||
+                            (nextChapIdx >= 0 && lastScrubChapterIdx >= 0 && nextChapIdx != lastScrubChapterIdx)
+                        ) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         }
+                        lastScrubChapterIdx = nextChapIdx
+                        isSnappedToAnchor = snapped
+                        sliderDragSeconds = if (snapped && anchorTime != null) anchorTime!! else frac * dur
+                        interactionTick++
+                    },
+                    onScrubEnd = { frac, snapped, dur ->
+                        val targetSec = if (snapped && anchorTime != null) anchorTime!! else frac * dur
+                        seekWithMemory(sliderDragStartSeconds, targetSec)
+                        isScrubbingSlider = false
+                        isSnappedToAnchor = false
+                        lastScrubChapterIdx = -1
+                        interactionTick++
                     }
-                }
-                val activeChapterIdx = mediaState.activeChapterIndexAt(displayTime)
-                val activeChapter = if (activeChapterIdx >= 0) mediaState.chapters.getOrNull(activeChapterIdx) else null
-
-                // Top info strip above seekbar: Left = Anchor return strip, Right = Live Chapter pill
-                val currentAnchor = anchorTime
-                if (currentAnchor != null || activeChapter != null) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        if (currentAnchor != null) {
-                            BiliAnchorReturnStrip(
-                                anchorSeconds = currentAnchor,
-                                snapped = isSnappedToAnchor,
-                                onJump = {
-                                    interactionTick++
-                                    jumpBackToAnchor()
-                                },
-                                onDismiss = {
-                                    interactionTick++
-                                    clearAnchor()
-                                }
-                            )
-                        } else {
-                            Spacer(modifier = Modifier.width(1.dp))
-                        }
-
-                        if (activeChapter != null) {
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = Color(0xCC151822),
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (isScrubbingSlider) BiliCyan.copy(alpha = 0.8f) else Color(0x28FFFFFF)
-                                ),
-                                modifier = Modifier
-                                    .widthIn(max = 220.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .clickable {
-                                        interactionTick++
-                                        activeModal = FullscreenModal.CHAPTER
-                                    }
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                ) {
-                                    Text(
-                                        text = "章节",
-                                        color = BiliCyan,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    Text(
-                                        text = activeChapter.title,
-                                        color = Color.White.copy(alpha = 0.94f),
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f, fill = false)
-                                    )
-                                    Text(
-                                        text = "▾",
-                                        color = Color.White.copy(alpha = 0.65f),
-                                        fontSize = 11.sp
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text(
-                        text = formatTime(displayTime),
-                        color = if (isSnappedToAnchor) BiliCyan else Color.White,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium
-                    )
-                    BiliNativeSeekBar(
-                        progress = sliderFraction,
-                        buffered = bufferedFraction,
-                        anchorFraction = anchorFraction,
-                        chapterFractions = chapterFractions,
-                        isDragging = isScrubbingSlider,
-                        isSnappedToAnchor = isSnappedToAnchor,
-                        onScrubStart = { frac, snapped ->
-                            sliderDragStartSeconds = mediaState.currentTime
-                            isScrubbingSlider = true
-                            isSnappedToAnchor = snapped
-                            val nextSec = if (snapped && anchorTime != null) anchorTime!! else frac * duration
-                            sliderDragSeconds = nextSec
-                            lastScrubChapterIdx = mediaState.activeChapterIndexAt(nextSec)
-                            interactionTick++
-                        },
-                        onScrubMove = { frac, snapped ->
-                            val nextSec = if (snapped && anchorTime != null) anchorTime!! else frac * duration
-                            val nextChapIdx = mediaState.activeChapterIndexAt(nextSec)
-                            if ((snapped && !isSnappedToAnchor) ||
-                                (nextChapIdx >= 0 && lastScrubChapterIdx >= 0 && nextChapIdx != lastScrubChapterIdx)
-                            ) {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            }
-                            lastScrubChapterIdx = nextChapIdx
-                            isSnappedToAnchor = snapped
-                            sliderDragSeconds = nextSec
-                            interactionTick++
-                        },
-                        onScrubEnd = { frac, snapped ->
-                            val targetSec = if (snapped && anchorTime != null) anchorTime!! else frac * duration
-                            seekWithMemory(sliderDragStartSeconds, targetSec)
-                            isScrubbingSlider = false
-                            isSnappedToAnchor = false
-                            lastScrubChapterIdx = -1
-                            interactionTick++
-                        },
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(28.dp)
-                    )
-                    Text(
-                        text = formatTime(mediaState.duration),
-                        color = Color.White.copy(alpha = 0.78f),
-                        fontSize = 12.sp
-                    )
-                }
+                )
 
                 // Bottom action row: Left (Play / Next / Danmaku) — Right (Episodes / Quality / Speed)
                 Row(
@@ -1123,7 +1027,7 @@ fun CustomFullscreenPlayerOverlay(
                                 }
                         ) {
                             Box(contentAlignment = Alignment.Center) {
-                                if (mediaState.isPlaying) {
+                                if (coarse.isPlaying) {
                                     PauseIcon(color = Color.White, size = 17.dp)
                                 } else {
                                     PlayIcon(color = Color.White, size = 17.dp)
@@ -1131,7 +1035,7 @@ fun CustomFullscreenPlayerOverlay(
                             }
                         }
 
-                        if (mediaState.hasNextEpisode) {
+                        if (coarse.hasNextEpisode) {
                             PlayerTopPill(text = "下一集", accent = false) {
                                 interactionTick++
                                 onNextEpisode()
@@ -1140,10 +1044,10 @@ fun CustomFullscreenPlayerOverlay(
 
                         // Native-style Danmaku split capsule: left toggles ON/OFF, right opens full Danmaku settings
                         DanmakuSplitCapsule(
-                            enabled = mediaState.danmakuVisible,
+                            enabled = coarse.danmakuVisible,
                             onToggle = {
                                 interactionTick++
-                                onToggleDanmaku(!mediaState.danmakuVisible)
+                                onToggleDanmaku(!coarse.danmakuVisible)
                             },
                             onOpenSettings = {
                                 interactionTick++
@@ -1156,7 +1060,7 @@ fun CustomFullscreenPlayerOverlay(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        if (mediaState.episodes.size > 1) {
+                        if (coarse.episodes.size > 1) {
                             PlayerTopPill(
                                 text = "选集",
                                 accent = false,
@@ -1167,9 +1071,9 @@ fun CustomFullscreenPlayerOverlay(
                             )
                         }
 
-                        if (mediaState.qualities.isNotEmpty()) {
-                            val label = mediaState.currentQualityLabel.ifBlank {
-                                mediaState.qualities.firstOrNull { it.active }?.label ?: "画质"
+                        if (coarse.qualities.isNotEmpty()) {
+                            val label = coarse.currentQualityLabel.ifBlank {
+                                coarse.qualities.firstOrNull { it.active }?.label ?: "画质"
                             }
                             PlayerTopPill(
                                 text = label,
@@ -1200,7 +1104,7 @@ fun CustomFullscreenPlayerOverlay(
                             ) {
                                 BoltIcon(color = Color.White, size = 12.dp)
                                 Text(
-                                    text = formatSpeed(if (mediaState.hasVideo) mediaState.actualSpeed else targetSpeed),
+                                    text = formatSpeed(if (coarse.hasVideo) coarse.actualSpeed else targetSpeed),
                                     color = Color.White,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold
@@ -1379,7 +1283,7 @@ fun CustomFullscreenPlayerOverlay(
             exit = fadeOut(tween(140, easing = FsEaseIn))
         ) {
             QualityPickerModal(
-                qualities = mediaState.qualities,
+                qualities = coarse.qualities,
                 drawerModifier = Modifier.animateEnterExit(
                     enter = scaleIn(
                         initialScale = 0.92f,
@@ -1407,9 +1311,9 @@ fun CustomFullscreenPlayerOverlay(
             exit = fadeOut(tween(140, easing = FsEaseIn))
         ) {
             SubtitlePickerModal(
-                hasSubtitles = mediaState.hasSubtitles,
-                subtitleEnabled = mediaState.subtitleEnabled,
-                subtitles = mediaState.subtitles,
+                hasSubtitles = coarse.hasSubtitles,
+                subtitleEnabled = coarse.subtitleEnabled,
+                subtitles = coarse.subtitles,
                 subtitleBottomPx = displayConfig.subtitleBottomPx,
                 subtitleBgAlpha = displayConfig.subtitleBgAlpha,
                 subtitleFontScale = displayConfig.subtitleFontScale,
@@ -1457,7 +1361,7 @@ fun CustomFullscreenPlayerOverlay(
             exit = fadeOut(tween(140, easing = FsEaseIn))
         ) {
             DanmakuSettingsModal(
-                danmakuEnabled = mediaState.danmakuVisible,
+                danmakuEnabled = coarse.danmakuVisible,
                 displayConfig = displayConfig,
                 isLoggedIn = isLoggedIn,
                 cloudDanmakuRules = cloudDanmakuRules,
@@ -1491,7 +1395,7 @@ fun CustomFullscreenPlayerOverlay(
             exit = fadeOut(tween(140, easing = FsEaseIn))
         ) {
             EpisodePickerModal(
-                episodes = mediaState.episodes,
+                episodes = coarse.episodes,
                 drawerModifier = Modifier.animateEnterExit(
                     enter = scaleIn(
                         initialScale = 0.92f,
@@ -1518,9 +1422,8 @@ fun CustomFullscreenPlayerOverlay(
             enter = fadeIn(tween(185, easing = FsEaseOut)),
             exit = fadeOut(tween(140, easing = FsEaseIn))
         ) {
-            ChapterPickerModal(
-                chapters = mediaState.chapters,
-                activeIndex = mediaState.activeChapterIndexAt(mediaState.currentTime),
+            ChapterPickerModalHost(
+                mediaStateProvider = mediaStateProvider,
                 drawerModifier = Modifier.animateEnterExit(
                     enter = scaleIn(
                         initialScale = 0.92f,
@@ -1533,15 +1436,231 @@ fun CustomFullscreenPlayerOverlay(
                         animationSpec = tween(145, easing = FsEaseIn)
                     )
                 ),
-                onSelect = { chapter ->
+                onSelect = { curTime, chapter ->
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    seekWithMemory(mediaState.currentTime, chapter.startSec)
+                    seekWithMemory(curTime, chapter.startSec)
                     activeModal = FullscreenModal.NONE
                 },
                 onDismiss = { activeModal = FullscreenModal.NONE }
             )
         }
     }
+}
+
+@Composable
+private fun LongPressBoostTimeLabel(
+    boostSpeed: Float,
+    mediaStateProvider: () -> MediaPlaybackState
+) {
+    val m = mediaStateProvider()
+    Text(
+        text = if (m.duration > 0.0) {
+            "▶▶ ${formatSpeed(boostSpeed)} · ${formatTime(m.currentTime)}"
+        } else {
+            "▶▶ ${formatSpeed(boostSpeed)}"
+        },
+        color = Color.White,
+        fontSize = 12.sp,
+        fontWeight = FontWeight.Bold
+    )
+}
+
+@Composable
+private fun SeekPreviewHudContent(
+    seekPreviewTime: Double,
+    seekDeltaPreview: Double,
+    mediaStateProvider: () -> MediaPlaybackState
+) {
+    val m = mediaStateProvider()
+    val sign = if (seekDeltaPreview >= 0) "+" else ""
+    val previewChapter = m.activeChapterIndexAt(seekPreviewTime)
+        .takeIf { it >= 0 }
+        ?.let { m.chapters.getOrNull(it) }
+    Column(
+        modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Text(
+            text = "${formatTime(seekPreviewTime)} / ${formatTime(m.duration)}",
+            color = Color.White,
+            fontSize = 16.sp,
+            fontWeight = FontWeight.Bold
+        )
+        Text(
+            text = "${sign}${seekDeltaPreview.roundToInt()} 秒",
+            color = BiliPink,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold
+        )
+        if (previewChapter != null) {
+            Text(
+                text = previewChapter.title,
+                color = BiliCyan,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.widthIn(max = 220.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun FullscreenSeekbarSection(
+    mediaStateProvider: () -> MediaPlaybackState,
+    anchorTime: Double?,
+    isScrubbingSlider: Boolean,
+    sliderDragSeconds: Double,
+    isSnappedToAnchor: Boolean,
+    onJumpAnchor: () -> Unit,
+    onClearAnchor: () -> Unit,
+    onOpenChapters: () -> Unit,
+    onScrubStart: (fraction: Float, snapped: Boolean, currentTime: Double, duration: Double, activeChapterIdx: Int) -> Unit,
+    onScrubMove: (fraction: Float, snapped: Boolean, duration: Double, nextChapterIdx: Int) -> Unit,
+    onScrubEnd: (fraction: Float, snapped: Boolean, duration: Double) -> Unit
+) {
+    // Isolated leaf composable: ONLY this seekbar section recomposes on 350ms playback time ticks
+    val mediaState = mediaStateProvider()
+    val duration = mediaState.duration.coerceAtLeast(1.0)
+    val displayTime = if (isScrubbingSlider) sliderDragSeconds else mediaState.currentTime.coerceIn(0.0, duration)
+    val sliderFraction = (displayTime / duration).toFloat().coerceIn(0f, 1f)
+    val bufferedFraction = (mediaState.bufferedEnd / duration).toFloat().coerceIn(0f, 1f)
+    val anchorFraction = anchorTime?.let { (it / duration).toFloat().coerceIn(0f, 1f) }
+    val chapterFractions = remember(mediaState.chapters, duration) {
+        if (mediaState.chapters.size <= 1 || duration <= 1.0) {
+            emptyList()
+        } else {
+            mediaState.chapters.mapNotNull { ch ->
+                if (ch.startSec > 1.0 && ch.startSec < duration - 1.0) {
+                    (ch.startSec / duration).toFloat().coerceIn(0.01f, 0.99f)
+                } else {
+                    null
+                }
+            }
+        }
+    }
+    val activeChapterIdx = mediaState.activeChapterIndexAt(displayTime)
+    val activeChapter = if (activeChapterIdx >= 0) mediaState.chapters.getOrNull(activeChapterIdx) else null
+
+    if (anchorTime != null || activeChapter != null) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            if (anchorTime != null) {
+                BiliAnchorReturnStrip(
+                    anchorSeconds = anchorTime,
+                    snapped = isSnappedToAnchor,
+                    onJump = onJumpAnchor,
+                    onDismiss = onClearAnchor
+                )
+            } else {
+                Spacer(modifier = Modifier.width(1.dp))
+            }
+
+            if (activeChapter != null) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = Color(0xCC151822),
+                    border = BorderStroke(
+                        1.dp,
+                        if (isScrubbingSlider) BiliCyan.copy(alpha = 0.8f) else Color(0x28FFFFFF)
+                    ),
+                    modifier = Modifier
+                        .widthIn(max = 220.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(onClick = onOpenChapters)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Text(
+                            text = "章节",
+                            color = BiliCyan,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = activeChapter.title,
+                            color = Color.White.copy(alpha = 0.94f),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        Text(
+                            text = "▾",
+                            color = Color.White.copy(alpha = 0.65f),
+                            fontSize = 11.sp
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Text(
+            text = formatTime(displayTime),
+            color = if (isSnappedToAnchor) BiliCyan else Color.White,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium
+        )
+        BiliNativeSeekBar(
+            progress = sliderFraction,
+            buffered = bufferedFraction,
+            anchorFraction = anchorFraction,
+            chapterFractions = chapterFractions,
+            isDragging = isScrubbingSlider,
+            isSnappedToAnchor = isSnappedToAnchor,
+            onScrubStart = { frac, snapped ->
+                val nextSec = if (snapped && anchorTime != null) anchorTime else frac * duration
+                onScrubStart(frac, snapped, mediaState.currentTime, duration, mediaState.activeChapterIndexAt(nextSec))
+            },
+            onScrubMove = { frac, snapped ->
+                val nextSec = if (snapped && anchorTime != null) anchorTime else frac * duration
+                onScrubMove(frac, snapped, duration, mediaState.activeChapterIndexAt(nextSec))
+            },
+            onScrubEnd = { frac, snapped ->
+                onScrubEnd(frac, snapped, duration)
+            },
+            modifier = Modifier
+                .weight(1f)
+                .height(28.dp)
+        )
+        Text(
+            text = formatTime(mediaState.duration),
+            color = Color.White.copy(alpha = 0.78f),
+            fontSize = 12.sp
+        )
+    }
+}
+
+@Composable
+private fun ChapterPickerModalHost(
+    mediaStateProvider: () -> MediaPlaybackState,
+    drawerModifier: Modifier,
+    onSelect: (currentTime: Double, chapter: ChapterOption) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val m = mediaStateProvider()
+    ChapterPickerModal(
+        chapters = m.chapters,
+        activeIndex = m.activeChapterIndexAt(m.currentTime),
+        drawerModifier = drawerModifier,
+        onSelect = { ch -> onSelect(m.currentTime, ch) },
+        onDismiss = onDismiss
+    )
 }
 
 @Composable

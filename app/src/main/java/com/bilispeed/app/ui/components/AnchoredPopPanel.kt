@@ -5,7 +5,6 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
@@ -29,6 +28,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
@@ -90,14 +90,14 @@ fun AnchoredPopPanel(
         onDismissRequest()
     }
 
-    val p = progress.value
-
     Box(modifier = Modifier.fillMaxSize()) {
-        // Airy synchronized scrim
+        // Airy synchronized scrim — reads progress.value ONLY in draw phase (0 recompositions/frame!)
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.32f * p))
+                .drawBehind {
+                    drawRect(Color.Black.copy(alpha = 0.32f * progress.value))
+                }
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -123,6 +123,7 @@ fun AnchoredPopPanel(
                     .fillMaxWidth()
                     .widthIn(max = maxWidth)
                     .graphicsLayer {
+                        val p = progress.value
                         val scale = 0.85f + 0.15f * p
                         scaleX = scale
                         scaleY = scale

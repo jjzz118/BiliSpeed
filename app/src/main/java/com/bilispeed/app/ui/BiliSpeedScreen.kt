@@ -65,6 +65,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -109,6 +110,7 @@ import java.io.File
 import java.util.Locale
 import kotlin.math.roundToInt
 
+@Immutable
 sealed class UpdateUiState {
     data object Idle : UpdateUiState()
     data object Checking : UpdateUiState()
@@ -130,6 +132,7 @@ sealed class UpdateUiState {
     data class Error(val message: String, val release: ReleaseInfo? = null) : UpdateUiState()
 }
 
+@Immutable
 data class PlayerUiState(
     val currentUrl: String = "",
     val pageTitle: String = "哔哩极速播",
@@ -730,7 +733,7 @@ private fun FullscreenOverlayHost(
     CustomFullscreenPlayerOverlay(
         title = uiState.pageTitle,
         currentUrl = uiState.currentUrl,
-        mediaState = mediaStateProvider(),
+        mediaStateProvider = mediaStateProvider,
         targetSpeed = uiState.targetSpeed,
         boostSpeed = uiState.boostSpeed,
         longPressBoostEnabled = uiState.longPressBoostEnabled,
